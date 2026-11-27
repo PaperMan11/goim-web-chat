@@ -93,6 +93,24 @@ export function requireIM(): Goim {
   return goim;
 }
 
+// ———— 发送者资料（随消息携带，接收方据此热更新昵称/头像） ————
+
+export interface SenderProfile {
+  nickname?: string;
+  avatarUrl?: string;
+}
+
+let senderProfile: SenderProfile = {};
+
+// 登录后与资料保存后由 services 层注入；im 层不主动读 store（分层约束）
+export function setSenderProfile(profile: SenderProfile): void {
+  senderProfile = { ...profile };
+}
+
+export function getSenderProfile(): SenderProfile {
+  return senderProfile;
+}
+
 // ———— 登录 / 登出 ————
 
 export interface IMLoginInput {

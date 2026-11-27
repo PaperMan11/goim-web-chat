@@ -68,6 +68,31 @@ export const useContactsStore = defineStore('contacts', () => {
     return (userId ? profiles.value[userId]?.avatarUrl : '') || '';
   }
 
+  // 消息携带的发送者资料热更新：diff 后写回缓存，会话列表/气泡随之刷新。
+  // 只覆盖有值的字段；缓存未命中时构造最小条目（其余字段等下次 biz 拉取补全）。
+  function applyProfileHints(
+    hints: { userId: string; nickname?: string; avatarUrl?: string }[],
+  ): void {
+    for (const hint of hints) {
+      if (!hint.userId) continue;
+      const existing = profiles.value[hint.userId];
+      const nickname = hint.nickname || existing?.nickname || '';
+      const avatarUrl = hint.avatarUrl || existing?.avatarUrl || '';
+      if (existing && existing.nickname === nickname && existing.avatarUrl === avatarUrl) {
+        continue;
+      }
+      profiles.value = {
+        ...profiles.value,
+        [hint.userId]: {
+          userId: hint.userId,
+          nickname,
+          avatarKey: existing?.avatarKey ?? '',
+          avatarUrl,
+        },
+      };
+    }
+  }
+
   function reset(): void {
     profiles.value = {};
     requested = new Set();
@@ -81,6 +106,7 @@ export const useContactsStore = defineStore('contacts', () => {
     ensureProfile,
     nicknameOf,
     avatarOf,
+    applyProfileHints,
     reset,
   };
 });

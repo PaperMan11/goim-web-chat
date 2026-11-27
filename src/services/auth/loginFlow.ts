@@ -21,6 +21,7 @@ import {
   initIM,
   loginIM,
   logoutIM,
+  setSenderProfile,
   subscribeIM,
   waitForSync,
 } from '@/im/client';
@@ -66,6 +67,7 @@ function bindIMEvents(): void {
   subscribeIM((event) => {
     const auth = useAuthStore();
     const chat = useChatStore();
+    const contacts = useContactsStore();
 
     switch (event.type) {
       case 'transport':
@@ -85,6 +87,15 @@ function bindIMEvents(): void {
         }
         break;
       case 'message': {
+        // 消息自带发送者最新昵称/头像：diff 热更新资料缓存，会话列表/气泡实时刷新
+        // （自己的消息跳过：本人资料以 biz 为准，避免其他端旧数据回写）
+        contacts.applyProfileHints(
+          event.messages.flatMap((m) =>
+            m.sendID && m.sendID !== auth.userId
+              ? [{ userId: m.sendID, nickname: m.senderNickname, avatarUrl: m.senderFaceURL }]
+              : [],
+          ),
+        );
         chat.upsertMessages(event.messages);
         const activeID = chat.activeConversationID;
         // 按会话分组：active 会话收到新消息直接 markRead 推到最新，不计未读；
@@ -308,6 +319,8 @@ async function afterReady(): Promise<void> {
 
   try {
     auth.me = await getMyProfile();
+    // 资料就绪后注入发送者资料，后续发送的消息都携带最新昵称/头像
+    setSenderProfile({ nickname: auth.me.nickname, avatarUrl: auth.me.avatarUrl });
   } catch {
     // 资料失败不影响聊天
   }

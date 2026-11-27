@@ -1,8 +1,10 @@
 // 消息能力封装：发送、乐观消息构造、本地/服务端历史、已读与撤回。
 
 import {
+  buildTextContent,
   ContentType,
   MsgFrom,
+  MsgOptionPreset,
   MsgStatus,
   SessionType,
   type MsgData,
@@ -10,7 +12,7 @@ import {
   type SendTarget,
 } from '@goim/web-sdk';
 
-import { requireIM } from './client';
+import { requireIM, getSenderProfile } from './client';
 
 // 图片消息 content（JSON 字符串写入 MsgData.content）
 // 协议 PictureContent 结构：{ origPictureElem: { url, width, height, fileSize, type } }
@@ -154,6 +156,40 @@ function applyTarget(msg: MsgData, target: SendTarget): void {
   }
 }
 
+// 填入发送者最新昵称/头像：协议 MsgData 自带 senderNickname/senderFaceURL，
+// 接收方据此热更新资料缓存，会话列表与气泡无需等 biz TTL 过期。
+// 资料未加载完成时字段为空串，协议允许缺省。
+function applySenderProfile(msg: MsgData): void {
+  const profile = getSenderProfile();
+  msg.senderNickname = profile.nickname ?? '';
+  msg.senderFaceURL = profile.avatarUrl ?? '';
+}
+
+// 构造文本消息（content 为 buildTextContent 的 JSON，与 SDK sendText 同构）
+export function buildTextMessage(
+  target: SendTarget,
+  text: string,
+  opts: { clientMsgID?: string } = {},
+): MsgData {
+  const instance = requireIM();
+  const now = Date.now();
+  const msg: MsgData = {
+    clientMsgID: opts.clientMsgID ?? newClientMsgID(),
+    sendID: instance.requireUserID(),
+    senderPlatformID: instance.platformID,
+    msgFrom: MsgFrom.User,
+    contentType: ContentType.Text,
+    content: buildTextContent(text),
+    options: { ...MsgOptionPreset.Normal },
+    createTime: now,
+    sendTime: now,
+    status: MsgStatus.Sending,
+  };
+  applySenderProfile(msg);
+  applyTarget(msg, target);
+  return msg;
+}
+
 // 构造图片消息（content 为 ImageMessageContent 的 JSON 字符串，遵循 PictureContent 协议结构）
 export function buildImageMessage(
   target: SendTarget,
@@ -173,6 +209,7 @@ export function buildImageMessage(
     sendTime: now,
     status: MsgStatus.Sending,
   };
+  applySenderProfile(msg);
   applyTarget(msg, target);
   return msg;
 }

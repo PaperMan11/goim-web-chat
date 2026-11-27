@@ -7,6 +7,7 @@ import {
   type ProfileView,
   type UpdateProfileInput,
 } from '@/api/account/profile';
+import { setSenderProfile } from '@/im/client';
 import { uploadAttachment } from '@/services/chat/upload';
 import { useAuthStore } from '@/stores/auth';
 import { validateAttachment } from '@/utils/file';
@@ -24,6 +25,8 @@ export async function saveMyProfile(input: UpdateProfileInput): Promise<ProfileV
   const auth = useAuthStore();
   const view = await updateMyProfile(input);
   auth.me = view;
+  // 同步给 IM 层：之后发出的消息携带最新昵称/头像
+  setSenderProfile({ nickname: view.nickname, avatarUrl: view.avatarUrl });
   return view;
 }
 

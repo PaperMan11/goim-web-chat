@@ -1,18 +1,14 @@
 // 消息发送编排：构造乐观消息、调用 SDK、失败置为 Failed。
 
 import {
-  ContentType,
-  MsgFrom,
   MsgStatus,
   SessionType,
-  buildTextContent,
   type Conversation,
   type MsgData,
 } from '@goim/web-sdk';
 
-import { buildFileMessage, buildImageMessage, parseFileContent, parseImageContent, sendMessage } from '@/im/message';
+import { buildFileMessage, buildImageMessage, buildTextMessage, parseFileContent, parseImageContent, sendMessage } from '@/im/message';
 import { uploadAttachment, type UploadResult } from '@/services/chat/upload';
-import { sendText } from '@/im/message';
 import { useAuthStore } from '@/stores/auth';
 import { useChatStore } from '@/stores/chat';
 import { isImageMime, validateAttachment } from '@/utils/file';
@@ -45,35 +41,21 @@ export async function sendTextMessage(conv: Conversation, text: string): Promise
   if (text.length > MAX_TEXT_MESSAGE_LENGTH) {
     throw new Error(`单条消息最多 ${MAX_TEXT_MESSAGE_LENGTH} 字`);
   }
-  const auth = useAuthStore();
   const chat = useChatStore();
   const conversationID = conv.conversationID;
   const target = targetOfConversation(conv);
   if (!conversationID || !target) throw new Error('会话缺少发送目标');
 
   const clientMsgID = newClientMsgID();
-  const now = Date.now();
-  const optimistic: MsgData = {
-    clientMsgID,
-    sendID: auth.userId,
-    senderNickname: auth.displayName,
-    sessionType: target.sessionType,
-    msgFrom: MsgFrom.User,
-    contentType: ContentType.Text,
-    // SDK 文本消息 content 为 JSON（{"text":..}），乐观消息保持一致，避免合并后展示差异
-    content: buildTextContent(text),
-    createTime: now,
-    sendTime: now,
-    status: MsgStatus.Sending,
-    conversationID,
-    recvID: target.userID ?? target.groupID,
-    groupID: target.groupID,
-  };
+  // 乐观消息与上线消息同一份 MsgData：buildTextMessage 内已填发送者昵称/头像，
+  // 接收方收到后可热更新资料缓存
+  const msg = buildTextMessage(target, text, { clientMsgID });
+  msg.conversationID = conversationID;
 
-  chat.upsertMessages([optimistic]);
+  chat.upsertMessages([msg]);
 
   try {
-    const resp = await sendText(target, text, clientMsgID);
+    const resp = await sendMessage(msg);
     chat.upsertMessages([
       {
         clientMsgID,
