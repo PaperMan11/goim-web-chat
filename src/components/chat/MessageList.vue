@@ -80,6 +80,11 @@ function nicknameOf(msg: MsgData): string {
   return contacts.nicknameOf(msg.sendID, msg.senderNickname);
 }
 
+// 头像：自己的用登录资料，他人的走资料缓存（MessageList 渲染前已批量 ensureProfiles）
+function avatarOf(msg: MsgData): string {
+  return isMine(msg) ? auth.avatarUrl : contacts.avatarOf(msg.sendID);
+}
+
 async function onRetry(msg: MsgData): Promise<void> {
   error.value = '';
   try {
@@ -230,6 +235,7 @@ const showNoMore = computed(
         :mine="isMine(msg)"
         :is-group="chat.activeConversation?.conversationType === SessionType.Group"
         :nickname="nicknameOf(msg)"
+        :avatar="avatarOf(msg)"
         @retry="onRetry"
         @revoke="onRevoke"
         @delete="onDelete"

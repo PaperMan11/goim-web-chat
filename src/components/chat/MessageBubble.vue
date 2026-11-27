@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { ContentType, MsgStatus, type MsgData } from '@goim/web-sdk';
 
 import { getFileURL } from '@/api/file/file';
+import Avatar from '@/components/common/Avatar.vue';
 import { parseFileContent, parseImageContent } from '@/im/message';
 import { withinRevokeWindow } from '@/services/chat/revoke';
 import { formatBytes } from '@/utils/file';
@@ -14,8 +15,9 @@ const props = withDefaults(
     mine: boolean;
     isGroup?: boolean;
     nickname?: string;
+    avatar?: string;
   }>(),
-  { isGroup: false, nickname: '' },
+  { isGroup: false, nickname: '', avatar: '' },
 );
 
 const emit = defineEmits<{
@@ -178,23 +180,39 @@ const imageStyle = computed(() => {
     </span>
   </div>
 
+  <!-- 外层纵向：群聊昵称行（缩进 40px = 头像 32 + 间距 8，与气泡列对齐） + 头像气泡行 -->
   <div v-else class="flex flex-col" :class="mine ? 'items-end' : 'items-start'">
-    <!-- 顶部显示发送者昵称；点昵称查看用户资料 -->
+    <!-- 群聊才显示昵称；点昵称查看用户资料 -->
     <button
-      v-if="!mine && nickname"
+      v-if="!mine && isGroup && nickname"
       type="button"
-      class="mb-0.5 px-1 text-[11px] text-slate-400 hover:text-blue-600"
+      class="mb-0.5 pl-10 pr-1 text-[11px] text-slate-400 hover:text-blue-600"
       @click.stop="emit('profile', msg.sendID ?? '')"
     >
       {{ nickname }}
     </button>
 
-    <!-- group 只包住气泡与状态行：鼠标移到气泡上才显示撤回/删除，不再响应整行空白；
-         宽度上限 = 列宽 70%，并在宽屏（md+）收紧到 32rem，超长文本按此换行 -->
-    <div
-      class="group flex min-w-0 max-w-[70%] flex-col md:max-w-[32rem]"
-      :class="mine ? 'items-end' : 'items-start'"
-    >
+    <!-- 头像 + 气泡横向排列；mine 时用 flex-row-reverse 把头像放右侧 -->
+    <div class="flex items-start gap-2" :class="mine ? 'flex-row-reverse' : ''">
+      <!-- 头像：他人头像可点击查看资料；自己头像仅展示 -->
+      <button
+        v-if="!mine"
+        type="button"
+        class="shrink-0 rounded-full"
+        title="查看资料"
+        @click.stop="emit('profile', msg.sendID ?? '')"
+      >
+        <Avatar size="sm" :src="avatar" :name="nickname || (msg.sendID ?? '')" />
+      </button>
+      <Avatar v-else size="sm" :src="avatar" :name="nickname" />
+
+      <!-- group 只包住气泡与状态行：鼠标移到气泡上才显示撤回/删除，不再响应整行空白；
+           宽度上限 = 列宽 70%，并在宽屏（md+）收紧到 32rem，超长文本按此换行 -->
+      <div
+        class="group flex min-w-0 max-w-[70%] flex-col md:max-w-[32rem]"
+        :class="mine ? 'items-end' : 'items-start'"
+      >
+
       <!-- 图片消息 -->
       <div
         v-if="isPicture"
@@ -283,6 +301,7 @@ const imageStyle = computed(() => {
         >
           删除
         </button>
+      </div>
       </div>
     </div>
   </div>
