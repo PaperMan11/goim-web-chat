@@ -103,21 +103,26 @@ function bindIMEvents(): void {
         chat.upsertMessages(event.messages);
         const activeID = chat.activeConversationID;
         // 按会话分组：active 会话收到新消息直接 markRead 推到最新，不计未读；
-        // 非 active 会话才去 refreshUnread
-        const otherIDs: string[] = [];
-        let activeMaxSeq = 0;
+        // 非 active 会话直接内存自增，零 DB 等待——漂移时 loadCachedConversations 用
+        // SDK Conversation.unreadCount 校准，不用怕丢计数。
+        const otherIDCount = new Map<string, number>();
         let activeHasMsg = false;
         for (const msg of event.messages) {
           if (!msg.conversationID) continue;
+          // 自己发的消息不计未读（SDK core 层已排除 self-sent，但前端这里同步过滤更安全）
+          if (msg.sendID === auth.userId) continue;
           // 仅"正在查看且页面可见"才自动已读；tab 不可见时 active 会话也正常计未读
           if (msg.conversationID === activeID && chat.isPageVisible) {
             activeHasMsg = true;
-            activeMaxSeq = Math.max(activeMaxSeq, msg.seq ?? 0);
           } else {
-            otherIDs.push(msg.conversationID);
+            otherIDCount.set(
+              msg.conversationID,
+              (otherIDCount.get(msg.conversationID) ?? 0) + 1,
+            );
           }
         }
-        if (otherIDs.length) void chat.refreshUnread(otherIDs);
+        // 零 DB 等待：直接内存 +N
+        for (const [id, n] of otherIDCount) chat.bumpUnread(id, n);
         if (activeHasMsg) {
           // store 层面先清 0，避免 refreshUnread 异步回来造成的闪烁
           chat.unread[activeID] = 0;

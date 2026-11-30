@@ -219,7 +219,25 @@ export const useChatStore = defineStore('chat', () => {
     const list = await listLocalConversations();
     if (seq !== cachedLoadSeq) return;
     if (list.length) upsertConversations(list);
-    await refreshUnread(conversationIDs);
+    // 未读同步：用 SDK Local.UnreadCount(id) 逐个推消息表推导——
+    // Conversation.unreadCount 是会话表存的字段，SDK 在消息补拉后不更新它，
+    // 必须从消息表 isRead 标记精确推导。用并发避免串行等待。
+    const ids = conversationIDs?.length
+      ? conversationIDs
+      : list.map((c) => c.conversationID).filter((id): id is string => Boolean(id));
+    if (ids.length) {
+      await Promise.all(ids.map((id) => refreshUnreadFor(id)));
+    }
+  }
+
+  // —— 内存未读操作（零 DB 等待）——
+
+  // 非 active 会话收到新消息：直接内存 +N，零 DB 等待。
+  // NewMsg 推送时消息已落本地，SDK Local.UnreadCount 下一次 DB 读会正确算出，
+  // 漂移校准由 loadCachedConversations（1300 / SyncFinish / 重连）覆盖。
+  function bumpUnread(conversationID: string, delta = 1): void {
+    if (!conversationID) return;
+    unread.value[conversationID] = (unread.value[conversationID] ?? 0) + delta;
   }
 
   // SDK 本地未读：不发网络请求，缓存不完整时结果为下界
@@ -229,6 +247,7 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   // 本地未读：传入会话 ID 时只刷新这些（新消息到达避免全量扫描），不传刷新全部
+  // 用 Promise.all 并发 DB 读，避免串行等待
   async function refreshUnread(conversationIDs?: string[]): Promise<void> {
     if (!isIMLoggedIn()) return;
     const ids = conversationIDs?.length
@@ -236,7 +255,7 @@ export const useChatStore = defineStore('chat', () => {
       : conversations.value
           .map((conv) => conv.conversationID)
           .filter((id): id is string => Boolean(id));
-    for (const id of ids) await refreshUnreadFor(id);
+    await Promise.all(ids.map((id) => refreshUnreadFor(id)));
   }
 
   async function openConversation(conversationID: string): Promise<void> {
@@ -386,6 +405,7 @@ export const useChatStore = defineStore('chat', () => {
     loadCachedConversations,
     refreshUnread,
     refreshUnreadFor,
+    bumpUnread,
     openConversation,
     refreshActiveConversation,
     loadMoreHistory,
