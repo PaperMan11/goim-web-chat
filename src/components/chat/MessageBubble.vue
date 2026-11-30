@@ -7,7 +7,7 @@ import Avatar from '@/components/common/Avatar.vue';
 import { parseFileContent, parseImageContent } from '@/im/message';
 import { withinRevokeWindow } from '@/services/chat/revoke';
 import { formatBytes } from '@/utils/file';
-import { messageText } from '@/utils/message';
+import { messageText, relationNoticeText, isRelationNotice } from '@/utils/message';
 
 const props = withDefaults(
   defineProps<{
@@ -64,6 +64,9 @@ const canDelete = computed(
 const hasActions = computed(() => canRevoke.value || canDelete.value);
 
 const contentType = computed(() => props.msg.contentType);
+// 关系变更通知（好友增删 / 黑名单出入）：居中系统提示（微信风格），不参与气泡/头像/操作渲染
+const isRelationNoticeMsg = computed(() => isRelationNotice(contentType.value));
+const relationNotice = computed(() => relationNoticeText(props.msg));
 const isPicture = computed(() => contentType.value === ContentType.Picture);
 const isFile = computed(() => contentType.value === ContentType.File);
 const plainText = computed(() => messageText(props.msg));
@@ -177,6 +180,13 @@ const imageStyle = computed(() => {
   <div v-if="isRevoked" class="flex justify-center py-1">
     <span class="text-[11px] text-slate-400">
       {{ mine ? '你撤回了一条消息' : '对方撤回了一条消息' }}
+    </span>
+  </div>
+
+  <!-- 关系变更：居中灰字系统提示，参考微信（好友增删 / 黑名单出入） -->
+  <div v-else-if="isRelationNoticeMsg" class="flex justify-center py-1">
+    <span class="rounded bg-slate-200/80 px-2 py-0.5 text-center text-[11px] text-slate-500">
+      {{ relationNotice }}
     </span>
   </div>
 

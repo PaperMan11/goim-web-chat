@@ -7,10 +7,12 @@ import Avatar from '@/components/common/Avatar.vue';
 import { logoutAccount, retryIM } from '@/services/auth/loginFlow';
 import { AuthStage, useAuthStore } from '@/stores/auth';
 import { useChatStore } from '@/stores/chat';
+import { useContactsStore } from '@/stores/contacts';
 
 // 登录后的统一外壳：顶栏 + 左侧主导航 + RouterView 内容区
 const auth = useAuthStore();
 const chat = useChatStore();
+const contacts = useContactsStore();
 const router = useRouter();
 
 const navItems = [
@@ -114,10 +116,16 @@ async function onLogout(): Promise<void> {
           v-for="item in navItems"
           :key="item.to"
           :to="item.to"
-          class="rounded-md px-1 py-2 text-center text-xs text-slate-500 transition hover:bg-slate-50 hover:text-slate-800"
+          class="relative rounded-md px-1 py-2 text-center text-xs text-slate-500 transition hover:bg-slate-50 hover:text-slate-800"
           active-class="bg-blue-50 text-blue-600 hover:bg-blue-50 hover:text-blue-600"
         >
           {{ item.label }}
+          <span
+            v-if="item.to === '/contacts' && contacts.pendingApplyCount"
+            class="absolute right-1 top-0.5 min-w-[16px] rounded-full bg-red-500 px-1 text-[10px] leading-4 text-white"
+          >
+            {{ contacts.pendingApplyCount > 99 ? '99+' : contacts.pendingApplyCount }}
+          </span>
         </RouterLink>
       </nav>
 

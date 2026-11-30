@@ -9,6 +9,7 @@ import { deleteChatMessage } from '@/services/chat/delete';
 import { useAuthStore } from '@/stores/auth';
 import { useChatStore } from '@/stores/chat';
 import { useContactsStore } from '@/stores/contacts';
+import { useProfilesStore } from '@/stores/profiles';
 import { errorMessage } from '@/utils/error';
 import EmptyState from '@/components/common/EmptyState.vue';
 import MessageBubble from './MessageBubble.vue';
@@ -16,6 +17,7 @@ import MessageBubble from './MessageBubble.vue';
 const chat = useChatStore();
 const auth = useAuthStore();
 const contacts = useContactsStore();
+const profiles = useProfilesStore();
 const router = useRouter();
 
 const container = ref<HTMLDivElement>();
@@ -77,12 +79,12 @@ function isMine(msg: MsgData): boolean {
 
 function nicknameOf(msg: MsgData): string {
   if (isMine(msg)) return '';
-  return contacts.nicknameOf(msg.sendID, msg.senderNickname);
+  return profiles.nicknameOf(msg.sendID, msg.senderNickname);
 }
 
 // 头像：自己的用登录资料，他人的走资料缓存（MessageList 渲染前已批量 ensureProfiles）
 function avatarOf(msg: MsgData): string {
-  return isMine(msg) ? auth.avatarUrl : contacts.avatarOf(msg.sendID);
+  return isMine(msg) ? auth.avatarUrl : profiles.avatarOf(msg.sendID);
 }
 
 async function onRetry(msg: MsgData): Promise<void> {
@@ -188,7 +190,7 @@ const conversationTitle = computed((): string => {
   if (conv.conversationType === SessionType.Group) {
     return conv.msgInfo?.groupName || conv.groupID || '(未知群)';
   }
-  return contacts.nicknameOf(conv.userID, conv.msgInfo?.senderName) || '(未知会话)';
+  return profiles.nicknameOf(conv.userID, conv.msgInfo?.senderName) || '(未知会话)';
 });
 
 const showHistoryLoading = computed(

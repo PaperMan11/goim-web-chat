@@ -1,18 +1,19 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { buildC2CConversationID } from '@goim/web-sdk';
 
 import Avatar from '@/components/common/Avatar.vue';
 import EmptyState from '@/components/common/EmptyState.vue';
 import { useAuthStore } from '@/stores/auth';
 import { useContactsStore } from '@/stores/contacts';
+import { useProfilesStore } from '@/stores/profiles';
 
-// 用户资料详情：数据来自 contacts 缓存，未命中走 GET /profile/users/{userId}
+// 用户资料详情：数据来自 profiles 缓存，未命中走 GET /profile/users/{userId}
 const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
 const contacts = useContactsStore();
+const profiles = useProfilesStore();
 
 const userId = computed(() => String(route.params.userId ?? ''));
 const isSelf = computed(() => Boolean(userId.value) && userId.value === auth.userId);
@@ -21,13 +22,13 @@ const notFound = ref(false);
 
 const nickname = computed(
   () =>
-    contacts.profiles[userId.value]?.nickname ||
+    profiles.profiles[userId.value]?.nickname ||
     (isSelf.value ? auth.displayName : '') ||
     userId.value,
 );
 const avatarUrl = computed(
   () =>
-    contacts.profiles[userId.value]?.avatarUrl ||
+    profiles.profiles[userId.value]?.avatarUrl ||
     (isSelf.value ? auth.avatarUrl : ''),
 );
 
@@ -38,7 +39,7 @@ watch(
     if (!id) return;
     loading.value = true;
     try {
-      const profile = await contacts.ensureProfile(id);
+      const profile = await profiles.ensureProfile(id);
       notFound.value = !profile;
     } finally {
       loading.value = false;
@@ -50,7 +51,7 @@ watch(
 function openChat(): void {
   void router.push({
     name: 'chat-conversation',
-    params: { conversationID: buildC2CConversationID(auth.userId, userId.value) },
+    params: { conversationID: contacts.conversationIDFor(userId.value) },
   });
 }
 </script>

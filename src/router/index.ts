@@ -5,7 +5,10 @@ import { createRouter, createWebHistory } from 'vue-router';
 import { loadSession } from '@/api/client';
 import ChatLayout from '@/layouts/ChatLayout.vue';
 import ChatView from '@/views/chat/ChatView.vue';
+import BlacklistView from '@/views/contacts/BlacklistView.vue';
 import ContactsView from '@/views/contacts/ContactsView.vue';
+import FriendAppliesView from '@/views/contacts/FriendAppliesView.vue';
+import FriendSearchView from '@/views/contacts/FriendSearchView.vue';
 import LoginView from '@/views/login/LoginView.vue';
 import UserProfileView from '@/views/profile/UserProfileView.vue';
 import DevicesView from '@/views/settings/DevicesView.vue';
@@ -25,6 +28,9 @@ const router = createRouter({
         { path: 'chat', name: 'chat', component: ChatView },
         { path: 'chat/:conversationID', name: 'chat-conversation', component: ChatView },
         { path: 'contacts', name: 'contacts', component: ContactsView },
+        { path: 'contacts/search', name: 'friend-search', component: FriendSearchView },
+        { path: 'contacts/applies', name: 'friend-applies', component: FriendAppliesView },
+        { path: 'contacts/blacklist', name: 'blacklist', component: BlacklistView },
         { path: 'settings', name: 'settings', component: SettingsView },
         { path: 'settings/sessions', name: 'settings-sessions', component: SessionsView },
         { path: 'settings/devices', name: 'settings-devices', component: DevicesView },

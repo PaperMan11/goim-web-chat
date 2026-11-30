@@ -34,6 +34,7 @@ import {
 import { AuthStage, useAuthStore } from '@/stores/auth';
 import { useChatStore } from '@/stores/chat';
 import { useContactsStore } from '@/stores/contacts';
+import { useProfilesStore } from '@/stores/profiles';
 import { errorMessage } from '@/utils/error';
 
 let eventsBound = false;
@@ -53,6 +54,7 @@ async function expireSession(): Promise<void> {
   useAuthStore().reset();
   useChatStore().reset();
   useContactsStore().reset();
+  useProfilesStore().reset();
   window.location.replace('/login');
 }
 
@@ -68,6 +70,7 @@ function bindIMEvents(): void {
     const auth = useAuthStore();
     const chat = useChatStore();
     const contacts = useContactsStore();
+    const profiles = useProfilesStore();
 
     switch (event.type) {
       case 'transport':
@@ -84,12 +87,13 @@ function bindIMEvents(): void {
         if (event.state === SyncState.Synced && !wasSynced) {
           void chat.loadCachedConversations();
           void chat.refreshActiveConversation();
+          void contacts.refreshRelations();
         }
         break;
       case 'message': {
         // 消息自带发送者最新昵称/头像：diff 热更新资料缓存，会话列表/气泡实时刷新
         // （自己的消息跳过：本人资料以 biz 为准，避免其他端旧数据回写）
-        contacts.applyProfileHints(
+        profiles.applyProfileHints(
           event.messages.flatMap((m) =>
             m.sendID && m.sendID !== auth.userId
               ? [{ userId: m.sendID, nickname: m.senderNickname, avatarUrl: m.senderFaceURL }]
@@ -165,6 +169,33 @@ function bindIMEvents(): void {
       case 'conversations-synced':
         // 会话增量同步完成：payload 为空且可能含全量回退，全量重读 + 全量未读
         void chat.loadCachedConversations();
+        break;
+      case 'friends-synced':
+        void contacts.refreshFriends();
+        break;
+      case 'blacks-synced':
+        void contacts.refreshBlacks();
+        break;
+      case 'friend-application':
+        // 申请数据由 biz 保存；SDK 通知只作为刷新信号，不在前端解析通知投影。
+        void contacts.refreshApplications();
+        break;
+      case 'friend-relation':
+        // 好友增删通知会作为系统消息落本地会话：刷新关系缓存并重读当前会话，
+        // 让居中的系统提示立即出现，无需等待切换会话。
+        void contacts.refreshRelations();
+        void chat.refreshActiveConversation();
+        break;
+      case 'friend-info-changed':
+        // 好友备注 / 资料更新（1206/1209/1210）：本地好友列表增量同步完成，
+        // 重读投影以刷新备注、置顶等字段。
+        void contacts.refreshFriends();
+        break;
+      case 'black-relation':
+        // 黑名单出入（1207/1208）：同步完成信号，重读黑名单投影；
+        // 系统提示也落了聊天会话，一并刷新当前会话让气泡立即出现。
+        void contacts.refreshBlacks();
+        void chat.refreshActiveConversation();
         break;
       case 'conversation-deleted': {
         const tip = event.payload as ClearConversationTips | undefined;
@@ -312,8 +343,11 @@ export async function startIM(): Promise<void> {
 async function afterReady(): Promise<void> {
   const auth = useAuthStore();
   const chat = useChatStore();
-  // 先用本地缓存渲染会话，增量同步完成后再由事件刷新
+  const contacts = useContactsStore();
+  // 先用本地缓存渲染会话与关系，增量同步完成后再由事件刷新
   void chat.loadCachedConversations();
+  void contacts.refreshRelations();
+  void contacts.refreshApplications();
   // 直接刷新在 /chat/:id 时，ChatView 早于登录执行，消息需要在此补载
   void chat.refreshActiveConversation();
 
@@ -367,6 +401,7 @@ export async function logoutAccount(): Promise<void> {
   auth.reset();
   useChatStore().reset();
   useContactsStore().reset();
+  useProfilesStore().reset();
 }
 
 export function markMessageFailed(clientMsgID: string): void {

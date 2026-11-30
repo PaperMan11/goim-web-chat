@@ -13,6 +13,36 @@ type MessageLike = Pick<MsgData, 'contentType' | 'content'>;
 // 单条文本消息上限：对齐微信的 2000 字（服务端暂无长度校验，由客户端与输入框共同把关）
 export const MAX_TEXT_MESSAGE_LENGTH = 2000;
 
+// 关系变更系统提示（1204 已添加好友 / 1205 已删除好友 / 1207 加入黑名单 / 1208 移出黑名单）：
+// 同为单聊通知，SDK 已落本地消息，展示上按居中系统文案处理，不走普通气泡。
+export function isRelationNotice(contentType?: number): boolean {
+  if (!contentType) return false;
+  switch (contentType) {
+    case ContentType.FriendAddedNotification: // 1204
+    case ContentType.FriendDeletedNotification: // 1205
+    case ContentType.BlackAddedNotification: // 1207
+    case ContentType.BlackDeletedNotification: // 1208
+      return true;
+    default:
+      return false;
+  }
+}
+
+export function relationNoticeText(msg: MessageLike): string {
+  switch (msg.contentType) {
+    case ContentType.FriendAddedNotification:
+      return '现在可以开始聊天了';
+    case ContentType.FriendDeletedNotification:
+      return '已解除好友关系';
+    case ContentType.BlackAddedNotification:
+      return '你已将对方加入黑名单';
+    case ContentType.BlackDeletedNotification:
+      return '你已将对方移出黑名单';
+    default:
+      return '';
+  }
+}
+
 // 单条消息的纯文本展示（图片/文件等返回占位文案）
 export function messageText(msg?: MessageLike): string {
   // 撤回后 SDK 会把摘要 content 清空、contentType 改写为 111 Revoke，
@@ -23,6 +53,7 @@ export function messageText(msg?: MessageLike): string {
   ) {
     return '[已撤回]';
   }
+  if (msg && isRelationNotice(msg.contentType)) return relationNoticeText(msg);
   const content = msg?.content;
   if (!content) return '';
   switch (msg?.contentType) {

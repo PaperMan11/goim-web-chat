@@ -1,112 +1,215 @@
-// 资料缓存：按 userId 批量拉取公开资料（昵称、头像公开 URL），TTL 由调用方决定是否刷新。
+// 联系人域 store：好友 / 黑名单 / 好友申请 / 搜索。
+// 资料缓存（profiles）已拆到 stores/profiles.ts，那里是跨模块基础能力。
 
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
+import { buildC2CConversationID } from '@goim/web-sdk';
 
-import { batchProfiles, getPublicProfile, type PublicProfileView } from '@/api/account/profile';
-
-const BATCH_SIZE = 100;
-const TTL = 10 * 60 * 1000;
+import type { FriendApplyView, FriendUserView } from '@/api/friend/friend';
+import {
+  addBlackByID,
+  applyFriend,
+  deleteFriendByID,
+  listFriendApplications,
+  listLocalBlacks,
+  listLocalFriends,
+  removeBlackByID,
+  respondFriendApply,
+  searchGlobalUsers,
+  type RelationUser,
+} from '@/services/friend/relation';
+import { useAuthStore } from '@/stores/auth';
+import { errorMessage } from '@/utils/error';
 
 export const useContactsStore = defineStore('contacts', () => {
-  const profiles = ref<Record<string, PublicProfileView>>({});
-  const loading = ref(false);
+  // 好友/黑名单是 SDK 本地投影；只有同步完成事件与登录重连后重读，不轮询 biz。
+  const friends = ref<RelationUser[]>([]);
+  const blacks = ref<RelationUser[]>([]);
+  const friendsLoading = ref(false);
+  const blacksLoading = ref(false);
+  const relationError = ref('');
 
-  let requested = new Set<string>();
-  let fetchedAt = 0;
+  const receivedApplies = ref<FriendApplyView[]>([]);
+  const sentApplies = ref<FriendApplyView[]>([]);
+  const applicationsLoading = ref(false);
+  const applicationError = ref('');
 
-  async function ensureProfiles(userIds: string[]): Promise<void> {
-    const now = Date.now();
-    if (now - fetchedAt > TTL) requested = new Set();
-    const missing = userIds.filter(
-      (id) => id && !profiles.value[id] && !requested.has(id),
-    );
-    if (!missing.length) return;
+  const searchResults = ref<FriendUserView[]>([]);
+  const searchTotal = ref(0);
+  const searchLoading = ref(false);
+  const searchError = ref('');
 
-    missing.forEach((id) => requested.add(id));
-    loading.value = true;
+  const mutatingID = ref('');
+
+  // 未处理的好友申请数：导航与联系人页角标来源
+  const pendingApplyCount = computed(
+    () => receivedApplies.value.filter((item) => item.handleResult === 0).length,
+  );
+
+  let friendsLoadSeq = 0;
+  let blacksLoadSeq = 0;
+  let applicationsLoadSeq = 0;
+  let searchLoadSeq = 0;
+
+  async function refreshFriends(): Promise<void> {
+    const seq = ++friendsLoadSeq;
+    friendsLoading.value = true;
+    relationError.value = '';
     try {
-      for (let i = 0; i < missing.length; i += BATCH_SIZE) {
-        const chunk = missing.slice(i, i + BATCH_SIZE);
-        const list = await batchProfiles(chunk);
-        for (const profile of list) {
-          profiles.value[profile.userId] = profile;
-        }
-      }
-      fetchedAt = Date.now();
-    } catch {
-      // 失败允许下次重试
-      missing.forEach((id) => requested.delete(id));
+      const list = await listLocalFriends();
+      if (seq === friendsLoadSeq) friends.value = list;
+    } catch (err) {
+      if (seq === friendsLoadSeq) relationError.value = errorMessage(err);
     } finally {
-      loading.value = false;
+      if (seq === friendsLoadSeq) friendsLoading.value = false;
     }
   }
 
-  // 单人资料：优先用缓存，未命中走 GET /profile/users/{userId}（资料详情页使用）
-  async function ensureProfile(userId: string): Promise<PublicProfileView | undefined> {
-    if (!userId) return undefined;
-    const cached = profiles.value[userId];
-    if (cached) return cached;
-    loading.value = true;
+  async function refreshBlacks(): Promise<void> {
+    const seq = ++blacksLoadSeq;
+    blacksLoading.value = true;
+    relationError.value = '';
     try {
-      const profile = await getPublicProfile(userId);
-      profiles.value = { ...profiles.value, [userId]: profile };
-      return profile;
-    } catch {
-      return undefined;
+      const list = await listLocalBlacks();
+      if (seq === blacksLoadSeq) blacks.value = list;
+    } catch (err) {
+      if (seq === blacksLoadSeq) relationError.value = errorMessage(err);
     } finally {
-      loading.value = false;
+      if (seq === blacksLoadSeq) blacksLoading.value = false;
     }
   }
 
-  function nicknameOf(userId?: string, fallback?: string): string {
-    if (!userId) return fallback || '未知用户';
-    return profiles.value[userId]?.nickname || fallback || userId;
+  function refreshRelations(): Promise<void> {
+    return Promise.all([refreshFriends(), refreshBlacks()]).then(() => undefined);
   }
 
-  function avatarOf(userId?: string): string {
-    return (userId ? profiles.value[userId]?.avatarUrl : '') || '';
-  }
-
-  // 消息携带的发送者资料热更新：diff 后写回缓存，会话列表/气泡随之刷新。
-  // 只覆盖有值的字段；缓存未命中时构造最小条目（其余字段等下次 biz 拉取补全）。
-  function applyProfileHints(
-    hints: { userId: string; nickname?: string; avatarUrl?: string }[],
-  ): void {
-    for (const hint of hints) {
-      if (!hint.userId) continue;
-      const existing = profiles.value[hint.userId];
-      const nickname = hint.nickname || existing?.nickname || '';
-      const avatarUrl = hint.avatarUrl || existing?.avatarUrl || '';
-      if (existing && existing.nickname === nickname && existing.avatarUrl === avatarUrl) {
-        continue;
-      }
-      profiles.value = {
-        ...profiles.value,
-        [hint.userId]: {
-          userId: hint.userId,
-          nickname,
-          avatarKey: existing?.avatarKey ?? '',
-          avatarUrl,
-        },
-      };
+  async function refreshApplications(): Promise<void> {
+    const seq = ++applicationsLoadSeq;
+    applicationsLoading.value = true;
+    applicationError.value = '';
+    try {
+      const list = await listFriendApplications();
+      if (seq !== applicationsLoadSeq) return;
+      receivedApplies.value = list.received;
+      sentApplies.value = list.sent;
+    } catch (err) {
+      if (seq === applicationsLoadSeq) applicationError.value = errorMessage(err);
+    } finally {
+      if (seq === applicationsLoadSeq) applicationsLoading.value = false;
     }
+  }
+
+  async function searchUsers(keyword: string): Promise<void> {
+    const query = keyword.trim();
+    const seq = ++searchLoadSeq;
+    searchError.value = '';
+    if (!query) {
+      searchResults.value = [];
+      searchTotal.value = 0;
+      searchLoading.value = false;
+      return;
+    }
+    searchLoading.value = true;
+    try {
+      const result = await searchGlobalUsers(query);
+      if (seq !== searchLoadSeq) return;
+      searchResults.value = result.items ?? [];
+      searchTotal.value = result.total;
+    } catch (err) {
+      if (seq !== searchLoadSeq) return;
+      searchResults.value = [];
+      searchTotal.value = 0;
+      searchError.value = errorMessage(err);
+    } finally {
+      if (seq === searchLoadSeq) searchLoading.value = false;
+    }
+  }
+
+  async function mutateRelation(userId: string, operation: () => Promise<void>): Promise<void> {
+    if (mutatingID.value) return;
+    mutatingID.value = userId;
+    try {
+      await operation();
+    } finally {
+      mutatingID.value = '';
+    }
+  }
+
+  // 写操作只调 biz；本地关系变更由 FriendListSynced / BlackListSynced 驱动，避免双写。
+  function deleteFriend(userId: string): Promise<void> {
+    return mutateRelation(userId, () => deleteFriendByID(userId));
+  }
+
+  function addBlack(userId: string): Promise<void> {
+    return mutateRelation(userId, () => addBlackByID(userId));
+  }
+
+  function removeBlack(userId: string): Promise<void> {
+    return mutateRelation(userId, () => removeBlackByID(userId));
+  }
+
+  async function sendFriendApply(userId: string, message: string): Promise<void> {
+    await mutateRelation(userId, () => applyFriend(userId, message));
+    await refreshApplications();
+  }
+
+  async function respondApply(userId: string, agree: boolean, message: string): Promise<void> {
+    await mutateRelation(userId, () => respondFriendApply(userId, agree, message));
+    await refreshApplications();
+  }
+
+  function conversationIDFor(userId: string): string {
+    return buildC2CConversationID(useAuthStore().userId, userId);
   }
 
   function reset(): void {
-    profiles.value = {};
-    requested = new Set();
-    fetchedAt = 0;
+    friends.value = [];
+    blacks.value = [];
+    friendsLoading.value = false;
+    blacksLoading.value = false;
+    relationError.value = '';
+    receivedApplies.value = [];
+    sentApplies.value = [];
+    applicationsLoading.value = false;
+    applicationError.value = '';
+    searchResults.value = [];
+    searchTotal.value = 0;
+    searchLoading.value = false;
+    searchError.value = '';
+    mutatingID.value = '';
+    friendsLoadSeq += 1;
+    blacksLoadSeq += 1;
+    applicationsLoadSeq += 1;
+    searchLoadSeq += 1;
   }
 
   return {
-    profiles,
-    loading,
-    ensureProfiles,
-    ensureProfile,
-    nicknameOf,
-    avatarOf,
-    applyProfileHints,
+    friends,
+    blacks,
+    friendsLoading,
+    blacksLoading,
+    relationError,
+    receivedApplies,
+    sentApplies,
+    applicationsLoading,
+    applicationError,
+    searchResults,
+    searchTotal,
+    searchLoading,
+    searchError,
+    mutatingID,
+    pendingApplyCount,
+    refreshFriends,
+    refreshBlacks,
+    refreshRelations,
+    refreshApplications,
+    searchUsers,
+    deleteFriend,
+    addBlack,
+    removeBlack,
+    sendFriendApply,
+    respondApply,
+    conversationIDFor,
     reset,
   };
 });

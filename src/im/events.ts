@@ -26,6 +26,12 @@ export type IMBusinessEvent =
   | { type: 'read'; payload: unknown }
   | { type: 'conversation'; payload: unknown }
   | { type: 'conversations-synced' }
+  | { type: 'friends-synced' }
+  | { type: 'blacks-synced' }
+  | { type: 'friend-application'; payload: unknown }
+  | { type: 'friend-relation'; payload: unknown }
+  | { type: 'friend-info-changed'; payload: unknown }
+  | { type: 'black-relation'; payload: unknown }
   | { type: 'conversation-deleted'; payload: unknown }
   | { type: 'session-expired'; reason: string }
   | { type: 'token-refreshed' }
@@ -83,6 +89,22 @@ export function translateEvent(
       return [{ type: 'conversation', payload: event.payload }];
     case EventType.ConversationSynced:
       return [{ type: 'conversations-synced' }];
+    case EventType.FriendListSynced:
+      return [{ type: 'friends-synced' }];
+    case EventType.BlackListSynced:
+      return [{ type: 'blacks-synced' }];
+    case EventType.FriendApplication:
+    case EventType.FriendApplicationApproved:
+    case EventType.FriendApplicationRejected:
+      return [{ type: 'friend-application', payload: event.payload }];
+    case EventType.FriendAdded:
+    case EventType.FriendDeleted:
+      return [{ type: 'friend-relation', payload: event.payload }];
+    case EventType.FriendInfoChanged:
+      return [{ type: 'friend-info-changed', payload: event.payload }];
+    case EventType.BlackAdded:
+    case EventType.BlackDeleted:
+      return [{ type: 'black-relation', payload: event.payload }];
     case EventType.ConversationDelete:
       return [{ type: 'conversation-deleted', payload: event.payload }];
     case EventType.ForceLogout:

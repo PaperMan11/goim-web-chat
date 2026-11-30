@@ -10,12 +10,14 @@ import {
 import { useAuthStore } from '@/stores/auth';
 import { useChatStore } from '@/stores/chat';
 import { useContactsStore } from '@/stores/contacts';
+import { useProfilesStore } from '@/stores/profiles';
 import Avatar from '@/components/common/Avatar.vue';
 import EmptyState from '@/components/common/EmptyState.vue';
 import { messagePreview } from '@/utils/message';
 
 const chat = useChatStore();
 const contacts = useContactsStore();
+const profiles = useProfilesStore();
 const auth = useAuthStore();
 const router = useRouter();
 const route = useRoute();
@@ -41,14 +43,14 @@ const items = computed<ConversationItem[]>(() =>
       const peerID = isGroup ? undefined : conv.userID;
       const title = isGroup
         ? conv.msgInfo?.groupName || conv.groupID || conv.conversationID || '(未知群)'
-        : contacts.nicknameOf(peerID, conv.msgInfo?.senderName) || '(未知会话)';
+        : profiles.nicknameOf(peerID, conv.msgInfo?.senderName) || '(未知会话)';
       return {
         conv,
         conversationID: conv.conversationID as string,
         title,
         avatarUrl: isGroup
           ? conv.msgInfo?.groupFaceURL || ''
-          : contacts.avatarOf(peerID),
+          : profiles.avatarOf(peerID),
         preview: previewOf(conv),
         draft: chat.drafts[conv.conversationID as string]?.trim() ?? '',
         unread: chat.unread[conv.conversationID as string] ?? 0,
@@ -84,7 +86,7 @@ async function loadProfiles(): Promise<void> {
     .filter((conv) => conv.conversationType !== SessionType.Group)
     .map((conv) => conv.userID)
     .filter((id): id is string => Boolean(id) && id !== auth.userId);
-  if (ids.length) await contacts.ensureProfiles(ids);
+  if (ids.length) await profiles.ensureProfiles(ids);
 }
 
 onMounted(() => {
