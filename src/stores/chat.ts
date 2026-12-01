@@ -260,10 +260,14 @@ export const useChatStore = defineStore('chat', () => {
 
   async function openConversation(conversationID: string): Promise<void> {
     activeConversationID.value = conversationID;
-    if (messagesByConversation.value[conversationID]) return;
+    // 仅"已缓存且非空"才直接复用：空数组（例如曾整体删除）也要重新加载，
+    // 否则会永久卡在空列表。SDK 未就绪时读到空也不会写入缓存，下次调用会重试。
+    if ((messagesByConversation.value[conversationID]?.length ?? 0) > 0) return;
 
     const list = await loadConversationMessages(conversationID, 100);
-    upsertMessages(list.map((msg) => ({ ...msg, conversationID })));
+    if (list.length) {
+      upsertMessages(list.map((msg) => ({ ...msg, conversationID })));
+    }
     // 换会话时重置历史状态，新会话从头翻
     delete noMoreHistory.value[conversationID];
     delete historyLoading.value[conversationID];
@@ -277,8 +281,11 @@ export const useChatStore = defineStore('chat', () => {
     if (!conversationID) return;
 
     const list = await loadConversationMessages(conversationID, 100);
-    if (!list.length) return;
-    upsertMessages(list.map((msg) => ({ ...msg, conversationID })));
+    // 本地暂未落库时 list 为空，这里不提前 return：不写缓存（保持 undefined），
+    // 后续同步/重连事件仍会再次调用本函数，避免"读空一次就永久放弃"。
+    if (list.length) {
+      upsertMessages(list.map((msg) => ({ ...msg, conversationID })));
+    }
     await markActiveRead();
   }
 

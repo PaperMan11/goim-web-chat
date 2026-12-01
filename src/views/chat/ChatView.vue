@@ -7,11 +7,13 @@ import ConversationList from '@/components/chat/ConversationList.vue';
 import MessageList from '@/components/chat/MessageList.vue';
 import RelationBanner from '@/components/chat/RelationBanner.vue';
 import EmptyState from '@/components/common/EmptyState.vue';
+import { AuthStage, useAuthStore } from '@/stores/auth';
 import { useChatStore } from '@/stores/chat';
 import { useSendPermission } from '@/composables/useSendPermission';
 
 // 聊天内容区：会话列表 + 消息面板，外壳由 ChatLayout 提供
 const chat = useChatStore();
+const auth = useAuthStore();
 const route = useRoute();
 const permission = useSendPermission();
 // 无发送权限时禁用输入区，并在会话内展示关系提示横幅
@@ -20,13 +22,17 @@ const blocked = computed(() => !permission.value.allowed);
 const conversationID = computed(() => String(route.params.conversationID ?? ''));
 
 watch(
-  conversationID,
-  (id) => {
+  [conversationID, () => auth.stage],
+  ([id, stage]) => {
     if (!id) {
       // /chat/:id → /chat（同组件不触发 unmount），也要清空当前会话
       chat.activeConversationID = '';
       return;
     }
+    // 刷新页面时 ChatView 先于 bootstrapAuth 挂载，此时 wasm/SDK 尚未初始化，
+    // 提前读本地会拿到空列表且当时没有重试机会。等 IM 登录就绪后再首次加载，
+    // 避免"消息列表为空、重新登录才出现"。
+    if (stage !== AuthStage.IMReady && stage !== AuthStage.Synced) return;
     void openConversation(id);
   },
   { immediate: true },

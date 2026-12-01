@@ -80,14 +80,15 @@ function bindIMEvents(): void {
         auth.transportStatus = event.status;
         break;
       case 'sync':
-        const wasSynced = auth.syncState === SyncState.Synced;
         auth.syncState = event.state;
         if (event.state === SyncState.Synced && auth.stage === AuthStage.IMReady) {
           auth.stage = AuthStage.Synced;
         }
         // 同步完成（登录补拉 / 断线重连）后，离线消息已落本地但不会逐条推送 NewMsg，
-        // 必须重读本地：会话列表摘要 + 当前打开会话的消息窗口
-        if (event.state === SyncState.Synced && !wasSynced) {
+        // 必须重读本地：会话列表摘要 + 当前打开会话的消息窗口。
+        // 不加"首次才刷"的限制：重连完成时同样需要补齐，否则断线期间的
+        // 消息只落在本地库、内存列表不更新，表现为打开会话是空的。
+        if (event.state === SyncState.Synced) {
           void chat.loadCachedConversations();
           void chat.refreshActiveConversation();
           void contacts.refreshRelations();
