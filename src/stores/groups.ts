@@ -6,16 +6,27 @@ import { buildGroupConversationID } from '@goim/web-sdk';
 
 import {
   createGroup as createGroupRequest,
+  getGroupDetail,
+  listGroupMemberPage,
   listLocalGroups,
   requestJoinGroup,
+  updateGroupInfo as updateGroupInfoRequest,
   type LocalGroupBrief,
 } from '@/services/chat/groups';
+import type { GroupMemberView, GroupUpdateRequest, GroupView } from '@/api/group/group';
 import { errorMessage } from '@/utils/error';
 
 export interface CreateGroupInput {
   groupName: string;
   memberUserIDs: string[];
   introduction?: string;
+}
+
+// 群资料编辑入参：只暴露常用可编辑字段
+export interface GroupEditInput {
+  groupName?: string;
+  introduction?: string;
+  notification?: string;
 }
 
 export const useGroupsStore = defineStore('groups', () => {
@@ -31,7 +42,20 @@ export const useGroupsStore = defineStore('groups', () => {
   // 正在创建群聊
   const creating = ref(false);
 
+  // —— 群信息页：详情 + 成员列表 ——
+  const detail = ref<GroupView | null>(null);
+  const detailLoading = ref(false);
+  const detailError = ref('');
+  const members = ref<GroupMemberView[]>([]);
+  const memberTotal = ref(0);
+  const memberLoading = ref(false);
+  const memberError = ref('');
+  const memberKeyword = ref('');
+  const saving = ref(false);
+
   let loadSeq = 0;
+  let detailSeq = 0;
+  let memberSeq = 0;
 
   async function refreshJoinedGroups(): Promise<void> {
     const seq = ++loadSeq;
@@ -92,6 +116,7 @@ export const useGroupsStore = defineStore('groups', () => {
             groupID: view.groupId,
             groupName: view.groupName ?? input.groupName.trim(),
             faceURL: view.faceURL ?? '',
+            memberCount: view.memberCount ?? input.memberUserIDs.length + 1,
           },
         };
       }
@@ -109,6 +134,85 @@ export const useGroupsStore = defineStore('groups', () => {
     return buildGroupConversationID(groupID);
   }
 
+  // ———— 群信息页 ————
+
+  async function loadGroupDetail(groupID: string): Promise<void> {
+    const seq = ++detailSeq;
+    detailLoading.value = true;
+    detailError.value = '';
+    try {
+      const view = await getGroupDetail(groupID);
+      if (seq === detailSeq) detail.value = view;
+    } catch (err) {
+      if (seq === detailSeq) detailError.value = errorMessage(err);
+    } finally {
+      if (seq === detailSeq) detailLoading.value = false;
+    }
+  }
+
+  // 成员分页：page=1 覆盖，后续页追加
+  async function loadGroupMembers(
+    groupID: string,
+    page = 1,
+    keyword = '',
+  ): Promise<void> {
+    const seq = ++memberSeq;
+    memberLoading.value = true;
+    memberError.value = '';
+    if (page === 1) memberKeyword.value = keyword;
+    try {
+      const result = await listGroupMemberPage(groupID, page, 30, keyword);
+      if (seq === memberSeq) {
+        members.value = page === 1 ? result.items : [...members.value, ...result.items];
+        memberTotal.value = result.total;
+      }
+    } catch (err) {
+      if (seq === memberSeq) memberError.value = errorMessage(err);
+    } finally {
+      if (seq === memberSeq) memberLoading.value = false;
+    }
+  }
+
+  // 修改群资料：成功后重读详情，并同步本地群投影名称，会话列表即时更新
+  async function updateGroupInfo(groupID: string, input: GroupEditInput): Promise<void> {
+    if (saving.value) return;
+    saving.value = true;
+    detailError.value = '';
+    try {
+      const req: GroupUpdateRequest = {
+        groupName: input.groupName?.trim() || null,
+        introduction: input.introduction?.trim() ?? null,
+        notification: input.notification?.trim() ?? null,
+      };
+      await updateGroupInfoRequest(groupID, req);
+      await loadGroupDetail(groupID);
+      const name = req.groupName;
+      const existing = groupProfiles.value[groupID];
+      if (name && existing) {
+        groupProfiles.value = {
+          ...groupProfiles.value,
+          [groupID]: { ...existing, groupName: name },
+        };
+      }
+    } catch (err) {
+      detailError.value = errorMessage(err);
+      throw err;
+    } finally {
+      saving.value = false;
+    }
+  }
+
+  function clearGroupDetail(): void {
+    detail.value = null;
+    detailError.value = '';
+    members.value = [];
+    memberTotal.value = 0;
+    memberError.value = '';
+    memberKeyword.value = '';
+    detailSeq += 1;
+    memberSeq += 1;
+  }
+
   // 群名称 / 群头像：优先取群投影，缺失时返回空串由调用方兜底。
   function groupNameOf(groupID: string | undefined): string {
     if (!groupID) return '';
@@ -120,6 +224,11 @@ export const useGroupsStore = defineStore('groups', () => {
     return groupProfiles.value[groupID]?.faceURL || '';
   }
 
+  function groupMemberCountOf(groupID: string | undefined): number {
+    if (!groupID) return 0;
+    return groupProfiles.value[groupID]?.memberCount ?? 0;
+  }
+
   function reset(): void {
     joinedGroupIDs.value = [];
     groupProfiles.value = {};
@@ -128,6 +237,8 @@ export const useGroupsStore = defineStore('groups', () => {
     joiningID.value = '';
     creating.value = false;
     loadSeq += 1;
+    clearGroupDetail();
+    saving.value = false;
   }
 
   return {
@@ -137,13 +248,27 @@ export const useGroupsStore = defineStore('groups', () => {
     error,
     joiningID,
     creating,
+    detail,
+    detailLoading,
+    detailError,
+    members,
+    memberTotal,
+    memberLoading,
+    memberError,
+    memberKeyword,
+    saving,
     isJoinedGroup,
     refreshJoinedGroups,
     joinGroup,
     createGroup,
+    loadGroupDetail,
+    loadGroupMembers,
+    updateGroupInfo,
+    clearGroupDetail,
     groupConversationIDFor,
     groupNameOf,
     groupFaceOf,
+    groupMemberCountOf,
     reset,
   };
 });

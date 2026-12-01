@@ -206,6 +206,23 @@ const conversationTitle = computed((): string => {
   return profiles.nicknameOf(conv.userID, conv.msgInfo?.senderName) || '(未知会话)';
 });
 
+// 群聊时标题可点进群信息页；单聊返回空串
+const groupID = computed((): string => {
+  const conv = chat.activeConversation;
+  return conv?.conversationType === SessionType.Group ? conv.groupID ?? '' : '';
+});
+
+// 群聊时显示群成员数，单聊返回 0
+const groupMemberCount = computed((): number => {
+  if (!groupID.value) return 0;
+  return groups.groupMemberCountOf(groupID.value);
+});
+
+function openGroupInfo(): void {
+  if (!groupID.value) return;
+  void router.push({ name: 'group-info', params: { groupId: groupID.value } });
+}
+
 const showHistoryLoading = computed(
   () => chat.historyLoading[chat.activeConversationID] && chat.activeMessages.length > 0,
 );
@@ -216,8 +233,19 @@ const showNoMore = computed(
 
 <template>
   <div class="flex min-h-0 flex-col">
-    <div class="border-b border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700">
-      {{ conversationTitle }}
+    <div class="border-b border-slate-200 px-4 py-2">
+      <button
+        v-if="groupID"
+        type="button"
+        class="flex max-w-full items-center gap-1 text-sm font-semibold text-slate-700 hover:text-blue-600"
+        title="查看群信息"
+        @click="openGroupInfo"
+      >
+        <span class="min-w-0 flex-shrink truncate">{{ conversationTitle }}</span>
+        <span v-if="groupMemberCount" class="flex-shrink-0 text-xs text-slate-500">({{ groupMemberCount }})</span>
+        <span class="flex-shrink-0 text-xs text-slate-400">›</span>
+      </button>
+      <span v-else class="text-sm font-semibold text-slate-700">{{ conversationTitle }}</span>
     </div>
 
     <div
