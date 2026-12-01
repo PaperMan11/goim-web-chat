@@ -118,6 +118,12 @@ export function translateEvent(
     case EventType.GroupDismissed:
     case EventType.GroupListSynced:
     case EventType.GroupMemberSynced:
+    // 群成员资料 / 管理员 / 群公告 / 群名称变更（1516~1520）
+    case EventType.GroupMemberInfoSet:
+    case EventType.GroupMemberSetToAdmin:
+    case EventType.GroupMemberSetToOrdinary:
+    case EventType.GroupInfoSetAnnouncement:
+    case EventType.GroupInfoSetName:
       return [{ type: 'groups-changed' }];
     case EventType.ConversationDelete:
       return [{ type: 'conversation-deleted', payload: event.payload }];
