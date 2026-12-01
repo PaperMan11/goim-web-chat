@@ -3,11 +3,12 @@
 import {
   ContentType,
   MsgStatus,
-  parseFileContent,
   parseQuoteContent,
   parseTextContent,
   type MsgData,
 } from '@goim/web-sdk';
+
+import { parseFileContent } from './messageContent';
 
 type MessageLike = Pick<MsgData, 'contentType' | 'content'>;
 

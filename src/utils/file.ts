@@ -1,20 +1,51 @@
-// 文件工具：mime 判断、大小格式化、文件名从路径提取、断点任务持久化。
-// MIME 白名单与大小上限以 api/file/file.ts 为准（后者直接映射后端契约）。
+// 文件工具：mime 白名单、大小格式化、文件名从路径提取、断点任务持久化。
+// MIME 白名单与大小上限是纯常量，定义在这里，api/file/file.ts 从这里复用，
+// 保证组件只需依赖 utils 即可拿到 accept 列表与校验规则。
 
-import {
-  AVATAR_MIMES,
-  CHAT_FILE_MIMES,
-  CHAT_IMAGE_MIMES,
-  MAX_AVATAR_BYTES,
-  MAX_CHAT_IMAGE_BYTES,
-  MAX_FILE_BYTES,
-  MULTIPART_THRESHOLD_BYTES,
-  PART_SIZE_BYTES,
-  type FilePurpose,
-} from '@/api/file/file';
+// 文件用途：avatar 头像 / chat_image 聊天图片 / chat_file 聊天文件 / attachment 私有附件
+export type FilePurpose = 'avatar' | 'chat_image' | 'chat_file' | 'attachment';
+
+// avatar 允许的 MIME（后端 PurposeAvatar）
+export const AVATAR_MIMES = ['image/jpeg', 'image/png', 'image/webp'] as const;
+
+// chat_image 允许的 MIME（后端 PurposeChatImage 严格白名单）
+export const CHAT_IMAGE_MIMES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'] as const;
+
+// chat_file 允许的 MIME（后端 PurposeChatFile，全量附件白名单）
+export const CHAT_FILE_MIMES = [
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'audio/mpeg',
+  'audio/wav',
+  'audio/amr',
+  'audio/mp4',
+  'audio/aac',
+  'application/pdf',
+  'application/zip',
+  'text/plain',
+  'video/mp4',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+] as const;
+
+// attachment 允许的 MIME（purpose 保留给非 IM 场景）
+export const ATTACHMENT_MIMES = [...CHAT_FILE_MIMES] as const;
+
+export const MAX_AVATAR_BYTES = 5 * 1024 * 1024;
+export const MAX_CHAT_IMAGE_BYTES = 8 * 1024 * 1024;
+export const MAX_FILE_BYTES = 200 * 1024 * 1024;
+export const MULTIPART_THRESHOLD_BYTES = 8 * 1024 * 1024;
+export const PART_SIZE_BYTES = 8 * 1024 * 1024;
+export const MAX_PART_COUNT = 100;
 
 // 头像选择的 accept 属性（与后端 avatar 白名单同源）
 export const AVATAR_ACCEPT = AVATAR_MIMES.join(',');
+
+// 附件选择框的 accept 属性
+export const ATTACHMENT_ACCEPT = ATTACHMENT_MIMES.join(',');
 
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;

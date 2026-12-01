@@ -2,9 +2,9 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { MsgStatus, type MsgData } from '@goim/web-sdk';
 
-import { getFileURL } from '@/api/file/file';
+import { resolveFileURL } from '@/services/file/media';
 import Avatar from '@/components/common/Avatar.vue';
-import { parseFileContent, parseImageContent } from '@/im/message';
+import { parseFileContent, parseImageContent } from '@/utils/messageContent';
 import { withinRevokeWindow } from '@/services/chat/revoke';
 import { formatBytes } from '@/utils/file';
 import { messageKind, messageText, noticeText } from '@/utils/message';
@@ -89,8 +89,7 @@ async function fetchMediaUrl(): Promise<void> {
   urlFetchedFor = fileId;
   mediaLoading.value = true;
   try {
-    const resp = await getFileURL(fileId);
-    mediaUrl.value = resp.url;
+    mediaUrl.value = await resolveFileURL(fileId);
   } catch {
     mediaError.value = true;
   } finally {
@@ -139,17 +138,17 @@ async function asyncDownload(): Promise<void> {
   mediaLoading.value = true;
   mediaError.value = false;
   try {
-    const resp = await getFileURL(content.fileId);
-    const blob = await fetch(resp.url).then((r) => r.blob());
-    const url = URL.createObjectURL(blob);
+    const url = await resolveFileURL(content.fileId);
+    const blob = await fetch(url).then((r) => r.blob());
+    const objectUrl = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = url;
+    a.href = objectUrl;
     a.download = content.fileName;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    mediaUrl.value = resp.url;
+    URL.revokeObjectURL(objectUrl);
+    mediaUrl.value = url;
   } catch {
     mediaError.value = true;
   } finally {

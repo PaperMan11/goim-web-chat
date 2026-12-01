@@ -5,7 +5,7 @@ import { sendAttachment, sendTextMessage, type AttachmentProgress } from '@/serv
 import { useChatStore } from '@/stores/chat';
 import { errorMessage } from '@/utils/error';
 import { MAX_TEXT_MESSAGE_LENGTH } from '@/utils/message';
-import { ATTACHMENT_MIMES } from '@/api/file/file';
+import { ATTACHMENT_ACCEPT } from '@/utils/file';
 import { EMOJI_GROUPS, loadRecentEmojis, saveRecentEmoji } from '@/utils/emoji';
 
 const chat = useChatStore();
@@ -231,7 +231,7 @@ onBeforeUnmount(() => {
       ref="fileInput"
       type="file"
       class="hidden"
-      :accept="ATTACHMENT_MIMES.join(',')"
+      :accept="ATTACHMENT_ACCEPT"
       @change="onFileChange"
     />
 

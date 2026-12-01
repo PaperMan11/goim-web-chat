@@ -10,21 +10,30 @@ import {
 import { setSenderProfile } from '@/im/client';
 import { uploadAttachment } from '@/services/chat/upload';
 import { useAuthStore } from '@/stores/auth';
+import { useProfilesStore } from '@/stores/profiles';
 import { validateAttachment } from '@/utils/file';
 
 // 拉取本人资料并写入 auth.me（登录后与资料页刷新共用）
 export async function loadMyProfile(): Promise<ProfileView> {
   const auth = useAuthStore();
+  const profiles = useProfilesStore();
   const view = await getMyProfile();
   auth.me = view;
+  profiles.applyProfileHints([
+    { userId: view.userId, nickname: view.nickname, avatarUrl: view.avatarUrl },
+  ]);
   return view;
 }
 
 // 保存资料；返回并写入最新 ProfileView（avatarUrl 由服务端生成）
 export async function saveMyProfile(input: UpdateProfileInput): Promise<ProfileView> {
   const auth = useAuthStore();
+  const profiles = useProfilesStore();
   const view = await updateMyProfile(input);
   auth.me = view;
+  profiles.applyProfileHints([
+    { userId: view.userId, nickname: view.nickname, avatarUrl: view.avatarUrl },
+  ]);
   // 同步给 IM 层：之后发出的消息携带最新昵称/头像
   setSenderProfile({ nickname: view.nickname, avatarUrl: view.avatarUrl });
   return view;

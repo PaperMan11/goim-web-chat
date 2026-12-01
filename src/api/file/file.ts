@@ -9,43 +9,23 @@
 
 import { request } from '../http';
 
-export type FilePurpose = 'avatar' | 'chat_image' | 'chat_file' | 'attachment';
+// MIME 白名单与大小上限为纯常量，统一定义在 utils/file，这里保持导出以兼容既有引用
+export {
+  ATTACHMENT_MIMES,
+  AVATAR_MIMES,
+  CHAT_FILE_MIMES,
+  CHAT_IMAGE_MIMES,
+  MAX_AVATAR_BYTES,
+  MAX_CHAT_IMAGE_BYTES,
+  MAX_FILE_BYTES,
+  MAX_PART_COUNT,
+  MULTIPART_THRESHOLD_BYTES,
+  PART_SIZE_BYTES,
+} from '@/utils/file';
 
-// avatar 允许的 MIME（后端 PurposeAvatar）
-export const AVATAR_MIMES = ['image/jpeg', 'image/png', 'image/webp'] as const;
+import type { FilePurpose } from '@/utils/file';
 
-// chat_image 允许的 MIME（后端 PurposeChatImage 严格白名单）
-export const CHAT_IMAGE_MIMES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'] as const;
-
-// chat_file 允许的 MIME（后端 PurposeChatFile，全量附件白名单）
-export const CHAT_FILE_MIMES = [
-  'image/jpeg',
-  'image/png',
-  'image/webp',
-  'image/gif',
-  'audio/mpeg',
-  'audio/wav',
-  'audio/amr',
-  'audio/mp4',
-  'audio/aac',
-  'application/pdf',
-  'application/zip',
-  'text/plain',
-  'video/mp4',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-] as const;
-
-// attachment 允许的 MIME（purpose 保留给非 IM 场景）
-export const ATTACHMENT_MIMES = [...CHAT_FILE_MIMES] as const;
-
-export const MAX_AVATAR_BYTES = 5 * 1024 * 1024;
-export const MAX_CHAT_IMAGE_BYTES = 8 * 1024 * 1024;
-export const MAX_FILE_BYTES = 200 * 1024 * 1024;
-export const MULTIPART_THRESHOLD_BYTES = 8 * 1024 * 1024;
-export const PART_SIZE_BYTES = 8 * 1024 * 1024;
-export const MAX_PART_COUNT = 100;
+export type { FilePurpose };
 
 // types.FilePresignRequest
 export interface PresignFileInput {
