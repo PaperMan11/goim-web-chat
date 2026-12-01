@@ -6,11 +6,13 @@ import Avatar from '@/components/common/Avatar.vue';
 import EmptyState from '@/components/common/EmptyState.vue';
 import { useChatStore } from '@/stores/chat';
 import { useContactsStore } from '@/stores/contacts';
+import { useGroupsStore } from '@/stores/groups';
 import { useProfilesStore } from '@/stores/profiles';
 import { errorMessage } from '@/utils/error';
 
 const chat = useChatStore();
 const contacts = useContactsStore();
+const groupsStore = useGroupsStore();
 const profiles = useProfilesStore();
 const router = useRouter();
 const error = ref('');
@@ -79,6 +81,8 @@ watch(
 
 onMounted(() => {
   void contacts.refreshFriends();
+  // 群名称/头像以群投影为准，进入联系人页时校准一次
+  void groupsStore.refreshJoinedGroups();
 });
 </script>
 
@@ -182,7 +186,15 @@ onMounted(() => {
       </section>
 
       <section>
-        <h2 class="mb-2 text-xs font-medium text-slate-500">群聊</h2>
+        <div class="mb-2 flex items-center justify-between">
+          <h2 class="text-xs font-medium text-slate-500">群聊</h2>
+          <RouterLink
+            to="/contacts/create-group"
+            class="text-xs text-blue-600 hover:text-blue-500"
+          >
+            创建群聊
+          </RouterLink>
+        </div>
         <EmptyState v-if="!groups().length" title="暂无群聊" desc="加入群聊后会出现在这里" />
         <ul v-else class="divide-y divide-slate-100 overflow-hidden rounded-lg bg-white ring-1 ring-slate-200">
           <li
@@ -192,12 +204,20 @@ onMounted(() => {
             @click="openConversation(conv.conversationID)"
           >
             <Avatar
-              :src="conv.msgInfo?.groupFaceURL"
-              :name="conv.msgInfo?.groupName || conv.groupID"
+              :src="groupsStore.groupFaceOf(conv.groupID) || conv.msgInfo?.groupFaceURL"
+              :name="
+                groupsStore.groupNameOf(conv.groupID) ||
+                conv.msgInfo?.groupName ||
+                conv.groupID
+              "
             />
             <div class="min-w-0">
               <p class="truncate text-sm text-slate-800">
-                {{ conv.msgInfo?.groupName || conv.groupID }}
+                {{
+                  groupsStore.groupNameOf(conv.groupID) ||
+                  conv.msgInfo?.groupName ||
+                  conv.groupID
+                }}
               </p>
               <p class="truncate text-xs text-slate-400">{{ conv.groupID }}</p>
             </div>

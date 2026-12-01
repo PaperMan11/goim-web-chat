@@ -5,12 +5,14 @@ import { SessionType, type Conversation } from '@goim/web-sdk';
 
 import { useAuthStore } from '@/stores/auth';
 import { useChatStore } from '@/stores/chat';
+import { useGroupsStore } from '@/stores/groups';
 import { useProfilesStore } from '@/stores/profiles';
 import Avatar from '@/components/common/Avatar.vue';
 import EmptyState from '@/components/common/EmptyState.vue';
 import { messagePreview } from '@/utils/message';
 
 const chat = useChatStore();
+const groups = useGroupsStore();
 const profiles = useProfilesStore();
 const auth = useAuthStore();
 const router = useRouter();
@@ -36,14 +38,18 @@ const items = computed<ConversationItem[]>(() =>
       const isGroup = conv.conversationType === SessionType.Group;
       const peerID = isGroup ? undefined : conv.userID;
       const title = isGroup
-        ? conv.msgInfo?.groupName || conv.groupID || conv.conversationID || '(未知群)'
+        ? groups.groupNameOf(conv.groupID) ||
+          conv.msgInfo?.groupName ||
+          conv.groupID ||
+          conv.conversationID ||
+          '(未知群)'
         : profiles.nicknameOf(peerID, conv.msgInfo?.senderName) || '(未知会话)';
       return {
         conv,
         conversationID: conv.conversationID as string,
         title,
         avatarUrl: isGroup
-          ? conv.msgInfo?.groupFaceURL || ''
+          ? groups.groupFaceOf(conv.groupID) || conv.msgInfo?.groupFaceURL || ''
           : profiles.avatarOf(peerID),
         preview: previewOf(conv),
         draft: chat.drafts[conv.conversationID as string]?.trim() ?? '',

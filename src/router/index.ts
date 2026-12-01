@@ -7,6 +7,7 @@ import ChatLayout from '@/layouts/ChatLayout.vue';
 import ChatView from '@/views/chat/ChatView.vue';
 import BlacklistView from '@/views/contacts/BlacklistView.vue';
 import ContactsView from '@/views/contacts/ContactsView.vue';
+import CreateGroupView from '@/views/contacts/CreateGroupView.vue';
 import FriendAppliesView from '@/views/contacts/FriendAppliesView.vue';
 import FriendSearchView from '@/views/contacts/FriendSearchView.vue';
 import LoginView from '@/views/login/LoginView.vue';
@@ -31,6 +32,7 @@ const router = createRouter({
         { path: 'contacts/search', name: 'friend-search', component: FriendSearchView },
         { path: 'contacts/applies', name: 'friend-applies', component: FriendAppliesView },
         { path: 'contacts/blacklist', name: 'blacklist', component: BlacklistView },
+        { path: 'contacts/create-group', name: 'create-group', component: CreateGroupView },
         { path: 'settings', name: 'settings', component: SettingsView },
         { path: 'settings/sessions', name: 'settings-sessions', component: SessionsView },
         { path: 'settings/devices', name: 'settings-devices', component: DevicesView },

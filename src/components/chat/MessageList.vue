@@ -9,6 +9,7 @@ import { deleteChatMessage } from '@/services/chat/delete';
 import { useAuthStore } from '@/stores/auth';
 import { useChatStore } from '@/stores/chat';
 import { useContactsStore } from '@/stores/contacts';
+import { useGroupsStore } from '@/stores/groups';
 import { useProfilesStore } from '@/stores/profiles';
 import { errorMessage } from '@/utils/error';
 import EmptyState from '@/components/common/EmptyState.vue';
@@ -20,6 +21,7 @@ const props = defineProps<{ blocked?: boolean }>();
 const chat = useChatStore();
 const auth = useAuthStore();
 const contacts = useContactsStore();
+const groups = useGroupsStore();
 const profiles = useProfilesStore();
 const router = useRouter();
 
@@ -194,7 +196,12 @@ const conversationTitle = computed((): string => {
   const conv = chat.activeConversation;
   if (!conv) return '';
   if (conv.conversationType === SessionType.Group) {
-    return conv.msgInfo?.groupName || conv.groupID || '(未知群)';
+    return (
+      groups.groupNameOf(conv.groupID) ||
+      conv.msgInfo?.groupName ||
+      conv.groupID ||
+      '(未知群)'
+    );
   }
   return profiles.nicknameOf(conv.userID, conv.msgInfo?.senderName) || '(未知会话)';
 });
