@@ -162,6 +162,25 @@ export const useContactsStore = defineStore('contacts', () => {
     return buildC2CConversationID(useAuthStore().userId, userId);
   }
 
+  // 关系判定 helper：供发送权限、资料页等复用，避免各页面重复写 some()。
+  function isFriend(userId: string): boolean {
+    return Boolean(userId) && friends.value.some((item) => item.userId === userId);
+  }
+
+  function isBlack(userId: string): boolean {
+    return Boolean(userId) && blacks.value.some((item) => item.userId === userId);
+  }
+
+  // 是否已向该用户发送了尚未处理的好友申请（handleResult === 0）
+  function hasPendingApplyTo(userId: string): boolean {
+    return (
+      Boolean(userId) &&
+      sentApplies.value.some(
+        (item) => item.toUserId === userId && item.handleResult === 0,
+      )
+    );
+  }
+
   function reset(): void {
     friends.value = [];
     blacks.value = [];
@@ -210,6 +229,9 @@ export const useContactsStore = defineStore('contacts', () => {
     sendFriendApply,
     respondApply,
     conversationIDFor,
+    isFriend,
+    isBlack,
+    hasPendingApplyTo,
     reset,
   };
 });

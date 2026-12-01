@@ -9,6 +9,8 @@ import { ATTACHMENT_MIMES } from '@/api/file/file';
 import { EMOJI_GROUPS, loadRecentEmojis, saveRecentEmoji } from '@/utils/emoji';
 
 const chat = useChatStore();
+// 无发送权限（非好友 / 非群成员 / 已拉黑）时禁用整个输入区
+const props = defineProps<{ blocked?: boolean }>();
 const sending = ref(false);
 const error = ref('');
 
@@ -57,7 +59,12 @@ watch(draft, () => {
 onMounted(autoResize);
 
 const canSend = computed(
-  () => Boolean(chat.activeConversation) && draft.value.trim().length > 0 && !sending.value && !uploading.value,
+  () =>
+    !props.blocked &&
+    Boolean(chat.activeConversation) &&
+    draft.value.trim().length > 0 &&
+    !sending.value &&
+    !uploading.value,
 );
 
 const progressPercent = computed(() => {
@@ -68,7 +75,7 @@ const progressPercent = computed(() => {
 async function submit(): Promise<void> {
   const conv = chat.activeConversation;
   const content = draft.value.trim();
-  if (!conv || !content || sending.value) return;
+  if (props.blocked || !conv || !content || sending.value) return;
 
   sending.value = true;
   error.value = '';
@@ -129,14 +136,14 @@ function selectEmoji(emoji: string): void {
 }
 
 function openImagePicker(): void {
-  if (!chat.activeConversation || uploading.value) return;
+  if (props.blocked || !chat.activeConversation || uploading.value) return;
   showPlus.value = false;
   showEmoji.value = false;
   imageInput.value?.click();
 }
 
 function openFilePicker(): void {
-  if (!chat.activeConversation || uploading.value) return;
+  if (props.blocked || !chat.activeConversation || uploading.value) return;
   showPlus.value = false;
   showEmoji.value = false;
   fileInput.value?.click();
@@ -292,7 +299,7 @@ onBeforeUnmount(() => {
         <!-- 图片 -->
         <button
           type="button"
-          :disabled="!chat.activeConversation || uploading"
+          :disabled="!chat.activeConversation || uploading || blocked"
           class="flex flex-col items-center gap-1.5 rounded-lg py-2 text-slate-600 hover:bg-white disabled:opacity-40"
           @click="openImagePicker"
         >
@@ -305,7 +312,7 @@ onBeforeUnmount(() => {
         <!-- 文件 -->
         <button
           type="button"
-          :disabled="!chat.activeConversation || uploading"
+          :disabled="!chat.activeConversation || uploading || blocked"
           class="flex flex-col items-center gap-1.5 rounded-lg py-2 text-slate-600 hover:bg-white disabled:opacity-40"
           @click="openFilePicker"
         >
@@ -349,7 +356,7 @@ onBeforeUnmount(() => {
         <button
           type="button"
           title="表情"
-          :disabled="!chat.activeConversation"
+          :disabled="!chat.activeConversation || blocked"
           class="rounded-lg px-2 py-1.5 text-slate-500 hover:bg-slate-100 disabled:opacity-40"
           :class="{ 'bg-slate-200': showEmoji }"
           @click="toggleEmoji"
@@ -371,7 +378,7 @@ onBeforeUnmount(() => {
         <button
           type="button"
           title="更多"
-          :disabled="!chat.activeConversation || uploading"
+          :disabled="!chat.activeConversation || uploading || blocked"
           class="rounded-lg px-2 py-1.5 text-slate-500 hover:bg-slate-100 disabled:opacity-40"
           :class="{ 'bg-slate-200': showPlus }"
           @click="togglePlus"
@@ -387,8 +394,9 @@ onBeforeUnmount(() => {
           v-model="draft"
           rows="1"
           :maxlength="MAX_TEXT_MESSAGE_LENGTH"
-          placeholder="输入消息"
-          class="block min-h-[34px] w-full resize-none rounded-lg bg-slate-100 px-3 py-1.5 text-sm leading-5 outline-none focus:bg-white focus:ring-1 focus:ring-green-400"
+          :disabled="blocked"
+          :placeholder="blocked ? '无法发送消息' : '输入消息'"
+          class="block min-h-[34px] w-full resize-none rounded-lg bg-slate-100 px-3 py-1.5 text-sm leading-5 outline-none focus:bg-white focus:ring-1 focus:ring-green-400 disabled:cursor-not-allowed disabled:opacity-60"
           @keydown="onKeydown"
         />
         <div

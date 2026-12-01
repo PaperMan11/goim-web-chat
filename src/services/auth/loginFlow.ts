@@ -34,6 +34,7 @@ import {
 import { AuthStage, useAuthStore } from '@/stores/auth';
 import { useChatStore } from '@/stores/chat';
 import { useContactsStore } from '@/stores/contacts';
+import { useGroupsStore } from '@/stores/groups';
 import { useProfilesStore } from '@/stores/profiles';
 import { errorMessage } from '@/utils/error';
 
@@ -54,6 +55,7 @@ async function expireSession(): Promise<void> {
   useAuthStore().reset();
   useChatStore().reset();
   useContactsStore().reset();
+  useGroupsStore().reset();
   useProfilesStore().reset();
   window.location.replace('/login');
 }
@@ -70,6 +72,7 @@ function bindIMEvents(): void {
     const auth = useAuthStore();
     const chat = useChatStore();
     const contacts = useContactsStore();
+    const groups = useGroupsStore();
     const profiles = useProfilesStore();
 
     switch (event.type) {
@@ -88,6 +91,7 @@ function bindIMEvents(): void {
           void chat.loadCachedConversations();
           void chat.refreshActiveConversation();
           void contacts.refreshRelations();
+          void groups.refreshJoinedGroups();
         }
         break;
       case 'message': {
@@ -201,6 +205,10 @@ function bindIMEvents(): void {
         // 系统提示也落了聊天会话，一并刷新当前会话让气泡立即出现。
         void contacts.refreshBlacks();
         void chat.refreshActiveConversation();
+        break;
+      case 'groups-changed':
+        // 群成员/群列表变更：重读已加入群投影，刷新群聊发送权限。
+        void groups.refreshJoinedGroups();
         break;
       case 'conversation-deleted': {
         const tip = event.payload as ClearConversationTips | undefined;
@@ -349,10 +357,12 @@ async function afterReady(): Promise<void> {
   const auth = useAuthStore();
   const chat = useChatStore();
   const contacts = useContactsStore();
+  const groups = useGroupsStore();
   // 先用本地缓存渲染会话与关系，增量同步完成后再由事件刷新
   void chat.loadCachedConversations();
   void contacts.refreshRelations();
   void contacts.refreshApplications();
+  void groups.refreshJoinedGroups();
   // 直接刷新在 /chat/:id 时，ChatView 早于登录执行，消息需要在此补载
   void chat.refreshActiveConversation();
 
@@ -406,6 +416,7 @@ export async function logoutAccount(): Promise<void> {
   auth.reset();
   useChatStore().reset();
   useContactsStore().reset();
+  useGroupsStore().reset();
   useProfilesStore().reset();
 }
 

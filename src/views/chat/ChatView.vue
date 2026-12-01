@@ -5,12 +5,17 @@ import { onBeforeRouteLeave, useRoute } from 'vue-router';
 import Composer from '@/components/chat/Composer.vue';
 import ConversationList from '@/components/chat/ConversationList.vue';
 import MessageList from '@/components/chat/MessageList.vue';
+import RelationBanner from '@/components/chat/RelationBanner.vue';
 import EmptyState from '@/components/common/EmptyState.vue';
 import { useChatStore } from '@/stores/chat';
+import { useSendPermission } from '@/composables/useSendPermission';
 
 // 聊天内容区：会话列表 + 消息面板，外壳由 ChatLayout 提供
 const chat = useChatStore();
 const route = useRoute();
+const permission = useSendPermission();
+// 无发送权限时禁用输入区，并在会话内展示关系提示横幅
+const blocked = computed(() => !permission.value.allowed);
 
 const conversationID = computed(() => String(route.params.conversationID ?? ''));
 
@@ -53,8 +58,9 @@ async function openConversation(id: string): Promise<void> {
       class="flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg bg-white ring-1 ring-slate-200"
     >
       <template v-if="chat.activeConversation">
-        <MessageList class="flex-1" />
-        <Composer />
+        <MessageList class="flex-1" :blocked="blocked" />
+        <RelationBanner />
+        <Composer :blocked="blocked" />
       </template>
       <EmptyState
         v-else

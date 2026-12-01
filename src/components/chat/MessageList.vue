@@ -14,6 +14,9 @@ import { errorMessage } from '@/utils/error';
 import EmptyState from '@/components/common/EmptyState.vue';
 import MessageBubble from './MessageBubble.vue';
 
+// blocked：未建立关系（非好友 / 非群成员 / 已拉黑）时禁用消息的变更操作
+const props = defineProps<{ blocked?: boolean }>();
+
 const chat = useChatStore();
 const auth = useAuthStore();
 const contacts = useContactsStore();
@@ -88,6 +91,7 @@ function avatarOf(msg: MsgData): string {
 }
 
 async function onRetry(msg: MsgData): Promise<void> {
+  if (props.blocked) return;
   error.value = '';
   try {
     await retryMessage(msg);
@@ -97,6 +101,7 @@ async function onRetry(msg: MsgData): Promise<void> {
 }
 
 async function onRevoke(msg: MsgData): Promise<void> {
+  if (props.blocked) return;
   error.value = '';
   try {
     await revokeChatMessage(msg);
@@ -106,6 +111,7 @@ async function onRevoke(msg: MsgData): Promise<void> {
 }
 
 async function onDelete(msg: MsgData): Promise<void> {
+  if (props.blocked) return;
   error.value = '';
   try {
     await deleteChatMessage(msg);
@@ -238,6 +244,7 @@ const showNoMore = computed(
         :is-group="chat.activeConversation?.conversationType === SessionType.Group"
         :nickname="nicknameOf(msg)"
         :avatar="avatarOf(msg)"
+        :blocked="blocked"
         @retry="onRetry"
         @revoke="onRevoke"
         @delete="onDelete"

@@ -32,6 +32,7 @@ export type IMBusinessEvent =
   | { type: 'friend-relation'; payload: unknown }
   | { type: 'friend-info-changed'; payload: unknown }
   | { type: 'black-relation'; payload: unknown }
+  | { type: 'groups-changed' }
   | { type: 'conversation-deleted'; payload: unknown }
   | { type: 'session-expired'; reason: string }
   | { type: 'token-refreshed' }
@@ -105,6 +106,19 @@ export function translateEvent(
     case EventType.BlackAdded:
     case EventType.BlackDeleted:
       return [{ type: 'black-relation', payload: event.payload }];
+    // 群成员/群列表变更：建群、入群申请通过、进出群、被踢、群解散、
+    // 群列表与群成员增量同步完成——都需要重读已加入群投影，刷新发送权限。
+    case EventType.GroupCreated:
+    case EventType.GroupApplicationAccepted:
+    case EventType.MemberEnter:
+    case EventType.MemberInvited:
+    case EventType.GroupMemberInvited:
+    case EventType.MemberQuit:
+    case EventType.MemberKicked:
+    case EventType.GroupDismissed:
+    case EventType.GroupListSynced:
+    case EventType.GroupMemberSynced:
+      return [{ type: 'groups-changed' }];
     case EventType.ConversationDelete:
       return [{ type: 'conversation-deleted', payload: event.payload }];
     case EventType.ForceLogout:

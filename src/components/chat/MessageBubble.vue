@@ -16,8 +16,10 @@ const props = withDefaults(
     isGroup?: boolean;
     nickname?: string;
     avatar?: string;
+    // 未建立关系时禁用气泡的变更操作（撤回 / 删除 / 失败重试）
+    blocked?: boolean;
   }>(),
-  { isGroup: false, nickname: '', avatar: '' },
+  { isGroup: false, nickname: '', avatar: '', blocked: false },
 );
 
 const emit = defineEmits<{
@@ -61,7 +63,9 @@ const canRevoke = computed(
 const canDelete = computed(
   () => !isRevoked.value && props.msg.status === MsgStatus.SendSuccess,
 );
-const hasActions = computed(() => canRevoke.value || canDelete.value);
+const hasActions = computed(
+  () => !props.blocked && (canRevoke.value || canDelete.value),
+);
 
 const contentType = computed(() => props.msg.contentType);
 // 关系变更通知（好友增删 / 黑名单出入）：居中系统提示（微信风格），不参与气泡/头像/操作渲染
@@ -123,6 +127,7 @@ const imageContent = computed(() => parseImageContent(props.msg.content));
 const fileContent = computed(() => parseFileContent(props.msg.content));
 
 function onBodyClick(): void {
+  if (props.blocked) return;
   if (props.msg.status === MsgStatus.SendFailed) emit('retry', props.msg);
 }
 
