@@ -2,6 +2,7 @@
 
 import {
   ContentType,
+  MsgStatus,
   parseFileContent,
   parseQuoteContent,
   parseTextContent,
@@ -12,6 +13,21 @@ type MessageLike = Pick<MsgData, 'contentType' | 'content'>;
 
 // 单条文本消息上限：对齐微信的 2000 字（服务端暂无长度校验，由客户端与输入框共同把关）
 export const MAX_TEXT_MESSAGE_LENGTH = 2000;
+
+// ———— 消息呈现形态判定：统一收敛，组件只消费结果 ————
+
+export type MessageKind = 'revoke' | 'notice' | 'picture' | 'file' | 'text';
+
+// 是否已撤回：contentType 被改写为 111/2101，或历史缓存行仅有 status=4
+export function isRevokedMessage(
+  msg: MessageLike & Pick<MsgData, 'status'>,
+): boolean {
+  return (
+    msg.contentType === ContentType.Revoke ||
+    msg.contentType === ContentType.MsgRevokeNotification ||
+    msg.status === MsgStatus.HasDeleted
+  );
+}
 
 // 关系变更系统提示（1204 已添加好友 / 1205 已删除好友 / 1207 加入黑名单 / 1208 移出黑名单）：
 // 同为单聊通知，SDK 已落本地消息，展示上按居中系统文案处理，不走普通气泡。
@@ -26,6 +42,45 @@ export function isRelationNotice(contentType?: number): boolean {
     default:
       return false;
   }
+}
+
+// 群相关通知（1501~1520）：建群、群资料/群名/公告变更、入群/退群/被踢、
+// 转让群主、禁言、管理员调整等，统一按居中系统提示展示。
+// 用数字范围而非枚举成员，避免 SDK 枚举缺失时比较失效。
+const GROUP_NOTICE_MIN = ContentType.GroupCreatedNotification;
+const GROUP_NOTICE_MAX = ContentType.GroupInfoSetNameNotification;
+
+export function isGroupNotice(contentType?: number): boolean {
+  if (!contentType) return false;
+  return contentType >= GROUP_NOTICE_MIN && contentType <= GROUP_NOTICE_MAX;
+}
+
+// 所有居中系统提示：好友/黑名单变更 + 群相关通知 + 其它 1000~2099 通知兜底。
+// 兜底是为了任何系统通知都不会以原始 JSON 气泡/摘要出现（撤回 2101/2102 在
+// messageKind 中先行判定为 revoke，不受影响）。
+export function isNotice(contentType?: number): boolean {
+  if (!contentType) return false;
+  if (isRelationNotice(contentType)) return true;
+  if (isGroupNotice(contentType)) return true;
+  return contentType > 1000 && contentType < 2100;
+}
+
+// 消息呈现形态：组件据此决定渲染居中提示 / 图片 / 文件 / 文本
+export function messageKind(
+  msg: MessageLike & Pick<MsgData, 'status'>,
+): MessageKind {
+  if (isRevokedMessage(msg)) return 'revoke';
+  if (isNotice(msg.contentType)) return 'notice';
+  if (msg.contentType === ContentType.Picture) return 'picture';
+  if (msg.contentType === ContentType.File) return 'file';
+  return 'text';
+}
+
+// 系统提示文案：关系变更与群通知统一出口
+export function noticeText(msg: MessageLike): string {
+  if (isRelationNotice(msg.contentType)) return relationNoticeText(msg);
+  if (isGroupNotice(msg.contentType)) return groupNoticeText(msg);
+  return '系统通知';
 }
 
 export function relationNoticeText(msg: MessageLike): string {
@@ -43,6 +98,85 @@ export function relationNoticeText(msg: MessageLike): string {
   }
 }
 
+// 从通知 content 中尽量取昵称：不同通知的字段名不同，取不到就回退通用文案，绝不抛错
+function parseContentObject(content?: string): Record<string, unknown> | undefined {
+  if (!content) return undefined;
+  try {
+    const parsed = JSON.parse(content) as unknown;
+    return parsed && typeof parsed === 'object'
+      ? (parsed as Record<string, unknown>)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function nicknameOf(value: unknown): string {
+  if (!value || typeof value !== 'object') return '';
+  const record = value as Record<string, unknown>;
+  return typeof record.nickname === 'string' ? record.nickname : '';
+}
+
+export function groupNoticeText(msg: MessageLike): string {
+  const content = parseContentObject(msg.content);
+  const op = nicknameOf(content?.opUser);
+  const quitUser = nicknameOf(content?.quitUser);
+  const kickedUser = nicknameOf(content?.kickedUser);
+  const newOwner = nicknameOf(content?.newOwner);
+  const entrantUser = nicknameOf(content?.entrantUser);
+  const mutedUser = nicknameOf(content?.mutedUser);
+  const targetUser = nicknameOf(content?.user);
+  const fromUser = nicknameOf(content?.fromUser);
+  const invitedList = content?.invitedUserList;
+  const invited = Array.isArray(invitedList) ? nicknameOf(invitedList[0]) : '';
+
+  switch (msg.contentType) {
+    case ContentType.GroupCreatedNotification:
+      return '群聊已创建';
+    case ContentType.GroupInfoSetNotification:
+      return '群资料已更新';
+    case ContentType.JoinGroupApplicationNotification:
+      return fromUser ? `${fromUser} 申请加入群聊` : '有人申请加入群聊';
+    case ContentType.MemberQuitNotification:
+      return quitUser ? `${quitUser} 退出了群聊` : '有人退出了群聊';
+    case ContentType.GroupApplicationAcceptedNotification:
+      return '入群申请已通过';
+    case ContentType.GroupApplicationRejectedNotification:
+      return '入群申请被拒绝';
+    case ContentType.GroupOwnerTransferredNotification:
+      return newOwner ? `${newOwner} 成为新群主` : '群主已变更';
+    case ContentType.MemberKickedNotification:
+      return kickedUser ? `${kickedUser} 被移出群聊` : '有成员被移出群聊';
+    case ContentType.MemberInvitedNotification:
+      if (invited) return op ? `${op} 邀请 ${invited} 加入群聊` : `${invited} 加入了群聊`;
+      return '有新成员加入群聊';
+    case ContentType.MemberEnterNotification:
+      return entrantUser ? `${entrantUser} 加入了群聊` : '有新成员加入群聊';
+    case ContentType.GroupDismissedNotification:
+      return '群聊已解散';
+    case ContentType.GroupMemberMutedNotification:
+      return mutedUser ? `${mutedUser} 被禁言` : '有成员被禁言';
+    case ContentType.GroupMemberCancelMutedNotification:
+      return mutedUser ? `${mutedUser} 被解除禁言` : '有成员被解除禁言';
+    case ContentType.GroupMutedNotification:
+      return '全员禁言已开启';
+    case ContentType.GroupCancelMutedNotification:
+      return '全员禁言已关闭';
+    case ContentType.GroupMemberInfoSetNotification:
+      return targetUser ? `${targetUser} 的群昵称已更新` : '群成员资料已更新';
+    case ContentType.GroupMemberSetToAdminNotification:
+      return targetUser ? `${targetUser} 被设为管理员` : '新增管理员';
+    case ContentType.GroupMemberSetToOrdinaryUserNotification:
+      return targetUser ? `${targetUser} 被取消管理员` : '已取消管理员';
+    case ContentType.GroupInfoSetAnnouncementNotification:
+      return '群公告已更新';
+    case ContentType.GroupInfoSetNameNotification:
+      return '群名称已更新';
+    default:
+      return '群通知';
+  }
+}
+
 // 单条消息的纯文本展示（图片/文件等返回占位文案）
 export function messageText(msg?: MessageLike): string {
   // 撤回后 SDK 会把摘要 content 清空、contentType 改写为 111 Revoke，
@@ -53,7 +187,7 @@ export function messageText(msg?: MessageLike): string {
   ) {
     return '[已撤回]';
   }
-  if (msg && isRelationNotice(msg.contentType)) return relationNoticeText(msg);
+  if (msg && isNotice(msg.contentType)) return noticeText(msg);
   const content = msg?.content;
   if (!content) return '';
   switch (msg?.contentType) {

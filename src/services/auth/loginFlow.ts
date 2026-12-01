@@ -209,7 +209,10 @@ function bindIMEvents(): void {
         break;
       case 'groups-changed':
         // 群成员/群列表变更：重读已加入群投影，刷新群聊发送权限。
+        // 同时重读当前会话——群通知（入群/退群/改群名等）会作为系统消息落本地，
+        // 需立即刷新才能看到居中的提示气泡。
         void groups.refreshJoinedGroups();
+        void chat.refreshActiveConversation();
         break;
       case 'conversation-deleted': {
         const tip = event.payload as ClearConversationTips | undefined;

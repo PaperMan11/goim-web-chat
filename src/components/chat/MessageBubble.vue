@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { ContentType, MsgStatus, type MsgData } from '@goim/web-sdk';
+import { MsgStatus, type MsgData } from '@goim/web-sdk';
 
 import { getFileURL } from '@/api/file/file';
 import Avatar from '@/components/common/Avatar.vue';
 import { parseFileContent, parseImageContent } from '@/im/message';
 import { withinRevokeWindow } from '@/services/chat/revoke';
 import { formatBytes } from '@/utils/file';
-import { messageText, relationNoticeText, isRelationNotice } from '@/utils/message';
+import { messageKind, messageText, noticeText } from '@/utils/message';
 
 const props = withDefaults(
   defineProps<{
@@ -40,16 +40,12 @@ const statusText = computed(() => {
   }
 });
 
-// 撤回与删除在协议层不是同一个东西：
-// - 撤回（2101）：消息保留，contentType 改写为 111 Revoke / 2101；SDK 缓存行可能只有 status=4
-// - 删除（2102）：SDK 直接物理删除本地行，消息根本不会进入气泡
-// 所以这里只识别「撤回」，status=4 是历史缓存行的兜底标识，不存在需要区分「删除」的场景。
-const isRevoked = computed(
-  () =>
-    props.msg.contentType === ContentType.Revoke ||
-    props.msg.contentType === ContentType.MsgRevokeNotification ||
-    props.msg.status === MsgStatus.HasDeleted,
-);
+// 消息呈现形态（撤回 / 系统提示 / 图片 / 文件 / 文本）统一由 @/utils/message 判定，
+// 组件内不再各自判断 contentType，避免规则分散、维护遗漏。
+const kind = computed(() => messageKind(props.msg));
+const isRevoked = computed(() => kind.value === 'revoke');
+const isNoticeMsg = computed(() => kind.value === 'notice');
+const notice = computed(() => noticeText(props.msg));
 // 只有本人已发送成功、且仍在 2 分钟窗口内的消息可以撤回（管理员代撤由服务端豁免）
 // 窗口按渲染时刻计算，超时后点击会被 revokeChatMessage 再次拦截
 const canRevoke = computed(
@@ -67,12 +63,8 @@ const hasActions = computed(
   () => !props.blocked && (canRevoke.value || canDelete.value),
 );
 
-const contentType = computed(() => props.msg.contentType);
-// 关系变更通知（好友增删 / 黑名单出入）：居中系统提示（微信风格），不参与气泡/头像/操作渲染
-const isRelationNoticeMsg = computed(() => isRelationNotice(contentType.value));
-const relationNotice = computed(() => relationNoticeText(props.msg));
-const isPicture = computed(() => contentType.value === ContentType.Picture);
-const isFile = computed(() => contentType.value === ContentType.File);
+const isPicture = computed(() => kind.value === 'picture');
+const isFile = computed(() => kind.value === 'file');
 const plainText = computed(() => messageText(props.msg));
 
 // ———— 懒加载 URL（Picture / File 都需要）——
@@ -188,10 +180,10 @@ const imageStyle = computed(() => {
     </span>
   </div>
 
-  <!-- 关系变更：居中灰字系统提示，参考微信（好友增删 / 黑名单出入） -->
-  <div v-else-if="isRelationNoticeMsg" class="flex justify-center py-1">
+  <!-- 系统提示：好友/黑名单变更、群相关通知，居中灰字（参考微信） -->
+  <div v-else-if="isNoticeMsg" class="flex justify-center py-1">
     <span class="rounded bg-slate-200/80 px-2 py-0.5 text-center text-[11px] text-slate-500">
-      {{ relationNotice }}
+      {{ notice }}
     </span>
   </div>
 
