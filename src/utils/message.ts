@@ -3,8 +3,18 @@
 import {
   ContentType,
   MsgStatus,
+  parseNotificationMsg,
   parseQuoteContent,
   parseTextContent,
+  type GroupApplicationAcceptedTips,
+  type GroupMemberInfoSetTips,
+  type GroupMemberMutedTips,
+  type GroupOwnerTransferredTips,
+  type JoinGroupApplicationTips,
+  type MemberEnterTips,
+  type MemberInvitedTips,
+  type MemberKickedTips,
+  type MemberQuitTips,
   type MsgData,
 } from '@goim/web-sdk';
 
@@ -99,76 +109,87 @@ export function relationNoticeText(msg: MessageLike): string {
   }
 }
 
-// 从通知 content 中尽量取昵称：不同通知的字段名不同，取不到就回退通用文案，绝不抛错
-function parseContentObject(content?: string): Record<string, unknown> | undefined {
-  if (!content) return undefined;
-  try {
-    const parsed = JSON.parse(content) as unknown;
-    return parsed && typeof parsed === 'object'
-      ? (parsed as Record<string, unknown>)
-      : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function nicknameOf(value: unknown): string {
-  if (!value || typeof value !== 'object') return '';
-  const record = value as Record<string, unknown>;
-  return typeof record.nickname === 'string' ? record.nickname : '';
+// 群通知文案：Tips 结构以 @goim/web-sdk protocol/notification 为准（对齐 protocol-message.md §4），
+// content 是 NotificationElem{detail: JSON(tips)} 双层编码，统一经 SDK parseNotificationMsg 解出。
+// 解析失败回退通用文案，绝不抛错。
+function memberNames(list: Array<{ nickname?: string }> | undefined): string[] {
+  return (list ?? []).map((u) => u.nickname ?? '').filter(Boolean);
 }
 
 export function groupNoticeText(msg: MessageLike): string {
-  const content = parseContentObject(msg.content);
-  const op = nicknameOf(content?.opUser);
-  const quitUser = nicknameOf(content?.quitUser);
-  const kickedUser = nicknameOf(content?.kickedUser);
-  const newOwner = nicknameOf(content?.newOwner);
-  const entrantUser = nicknameOf(content?.entrantUser);
-  const mutedUser = nicknameOf(content?.mutedUser);
-  const targetUser = nicknameOf(content?.user);
-  const fromUser = nicknameOf(content?.fromUser);
-  const invitedList = content?.invitedUserList;
-  const invited = Array.isArray(invitedList) ? nicknameOf(invitedList[0]) : '';
-
   switch (msg.contentType) {
     case ContentType.GroupCreatedNotification:
       return '群聊已创建';
     case ContentType.GroupInfoSetNotification:
       return '群资料已更新';
-    case ContentType.JoinGroupApplicationNotification:
-      return fromUser ? `${fromUser} 申请加入群聊` : '有人申请加入群聊';
-    case ContentType.MemberQuitNotification:
-      return quitUser ? `${quitUser} 退出了群聊` : '有人退出了群聊';
+    case ContentType.JoinGroupApplicationNotification: {
+      const name = parseNotificationMsg<JoinGroupApplicationTips>(msg)?.applicant?.nickname;
+      return name ? `${name} 申请加入群聊` : '有人申请加入群聊';
+    }
+    case ContentType.MemberQuitNotification: {
+      const name = parseNotificationMsg<MemberQuitTips>(msg)?.quitUser?.nickname;
+      return name ? `${name} 退出了群聊` : '有人退出了群聊';
+    }
     case ContentType.GroupApplicationAcceptedNotification:
-      return '入群申请已通过';
-    case ContentType.GroupApplicationRejectedNotification:
-      return '入群申请被拒绝';
-    case ContentType.GroupOwnerTransferredNotification:
-      return newOwner ? `${newOwner} 成为新群主` : '群主已变更';
-    case ContentType.MemberKickedNotification:
-      return kickedUser ? `${kickedUser} 被移出群聊` : '有成员被移出群聊';
-    case ContentType.MemberInvitedNotification:
-      if (invited) return op ? `${op} 邀请 ${invited} 加入群聊` : `${invited} 加入了群聊`;
+    case ContentType.GroupApplicationRejectedNotification: {
+      const name = parseNotificationMsg<GroupApplicationAcceptedTips>(msg)?.request?.userInfo
+        ?.nickname;
+      const passed = msg.contentType === ContentType.GroupApplicationAcceptedNotification;
+      if (name) return passed ? `${name} 的入群申请已通过` : `${name} 的入群申请被拒绝`;
+      return passed ? '入群申请已通过' : '入群申请被拒绝';
+    }
+    case ContentType.GroupOwnerTransferredNotification: {
+      const name = parseNotificationMsg<GroupOwnerTransferredTips>(msg)?.newGroupOwner?.nickname;
+      return name ? `${name} 成为新群主` : '群主已变更';
+    }
+    case ContentType.MemberKickedNotification: {
+      const names = memberNames(parseNotificationMsg<MemberKickedTips>(msg)?.kickedUserList);
+      if (names.length > 1) return `${names[0]} 等 ${names.length} 位成员被移出群聊`;
+      if (names.length === 1) return `${names[0]} 被移出群聊`;
+      return '有成员被移出群聊';
+    }
+    case ContentType.MemberInvitedNotification: {
+      const tips = parseNotificationMsg<MemberInvitedTips>(msg);
+      const op = tips?.opUser?.nickname;
+      const names = memberNames(tips?.invitedUserList);
+      if (names.length > 1) {
+        return op ? `${op} 邀请 ${names[0]} 等 ${names.length} 位成员加入群聊` : '有新成员加入群聊';
+      }
+      if (names.length === 1) {
+        return op ? `${op} 邀请 ${names[0]} 加入群聊` : `${names[0]} 加入了群聊`;
+      }
       return '有新成员加入群聊';
-    case ContentType.MemberEnterNotification:
-      return entrantUser ? `${entrantUser} 加入了群聊` : '有新成员加入群聊';
+    }
+    case ContentType.MemberEnterNotification: {
+      const name = parseNotificationMsg<MemberEnterTips>(msg)?.entrantUser?.nickname;
+      return name ? `${name} 加入了群聊` : '有新成员加入群聊';
+    }
     case ContentType.GroupDismissedNotification:
       return '群聊已解散';
     case ContentType.GroupMemberMutedNotification:
-      return mutedUser ? `${mutedUser} 被禁言` : '有成员被禁言';
-    case ContentType.GroupMemberCancelMutedNotification:
-      return mutedUser ? `${mutedUser} 被解除禁言` : '有成员被解除禁言';
+    case ContentType.GroupMemberCancelMutedNotification: {
+      const name = parseNotificationMsg<GroupMemberMutedTips>(msg)?.mutedUser?.nickname;
+      const muted = msg.contentType === ContentType.GroupMemberMutedNotification;
+      if (name) return muted ? `${name} 被禁言` : `${name} 被解除禁言`;
+      return muted ? '有成员被禁言' : '有成员被解除禁言';
+    }
     case ContentType.GroupMutedNotification:
       return '全员禁言已开启';
     case ContentType.GroupCancelMutedNotification:
       return '全员禁言已关闭';
     case ContentType.GroupMemberInfoSetNotification:
-      return targetUser ? `${targetUser} 的群昵称已更新` : '群成员资料已更新';
     case ContentType.GroupMemberSetToAdminNotification:
-      return targetUser ? `${targetUser} 被设为管理员` : '新增管理员';
-    case ContentType.GroupMemberSetToOrdinaryUserNotification:
-      return targetUser ? `${targetUser} 被取消管理员` : '已取消管理员';
+    case ContentType.GroupMemberSetToOrdinaryUserNotification: {
+      const name = parseNotificationMsg<GroupMemberInfoSetTips>(msg)?.changedUser?.nickname;
+      switch (msg.contentType) {
+        case ContentType.GroupMemberInfoSetNotification:
+          return name ? `${name} 的群昵称已更新` : '群成员资料已更新';
+        case ContentType.GroupMemberSetToAdminNotification:
+          return name ? `${name} 被设为管理员` : '新增管理员';
+        default:
+          return name ? `${name} 被取消管理员` : '已取消管理员';
+      }
+    }
     case ContentType.GroupInfoSetAnnouncementNotification:
       return '群公告已更新';
     case ContentType.GroupInfoSetNameNotification:
