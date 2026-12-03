@@ -53,6 +53,11 @@ export interface GroupAdminRequest {
   userIDs: string[];
 }
 
+export interface GroupApplicationHandleRequest {
+  approve: boolean;
+  handleMsg?: string;
+}
+
 // ---- 响应体 ----
 
 export interface GroupView {
@@ -90,6 +95,25 @@ export interface GroupMemberView {
 export interface GroupMemberListView {
   total: number;
   items: GroupMemberView[];
+}
+
+// 入群申请：handleResult 0 未处理 / 1 已同意 / -1 已拒绝
+export interface GroupApplicationView {
+  userId: string;
+  nickname: string;
+  faceURL?: string;
+  reqMsg?: string;
+  reqTime: string;
+  handleResult: number;
+  handleMsg?: string;
+  handleTime?: string;
+  joinSource: number;
+  inviterUserID?: string;
+}
+
+export interface GroupApplicationListView {
+  total: number;
+  items: GroupApplicationView[];
 }
 
 // ---- 接口 ----
@@ -162,4 +186,26 @@ export function addGroupAdmins(groupID: string, req: GroupAdminRequest): Promise
 
 export function removeGroupAdmins(groupID: string, req: GroupAdminRequest): Promise<void> {
   return request<void>(`${BASE}/${groupID}/admins`, { method: 'DELETE', data: req });
+}
+
+export function listGroupApplications(
+  groupID: string,
+  page = 1,
+  pageSize = 20,
+): Promise<GroupApplicationListView> {
+  return request<GroupApplicationListView>(`${BASE}/${groupID}/applications`, {
+    method: 'GET',
+    params: { page, pageSize },
+  });
+}
+
+export function handleGroupApplication(
+  groupID: string,
+  userID: string,
+  req: GroupApplicationHandleRequest,
+): Promise<void> {
+  return request<void>(`${BASE}/${groupID}/applications/${encodeURIComponent(userID)}`, {
+    method: 'POST',
+    data: req,
+  });
 }

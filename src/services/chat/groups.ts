@@ -2,9 +2,17 @@
 
 import type { GroupInfo, GroupMemberFullInfo } from '@goim/web-sdk';
 import {
+  addGroupAdmins,
   createGroup as bizCreateGroup,
+  getGroup as bizGetGroup,
+  handleGroupApplication as bizHandleGroupApplication,
   joinGroup as bizJoinGroup,
+  leaveGroup as bizLeaveGroup,
+  listGroupApplications as bizListGroupApplications,
+  listGroupMembers as bizListGroupMembers,
+  removeGroupAdmins,
   updateGroup as bizUpdateGroup,
+  type GroupApplicationListView,
   type GroupCreateRequest,
   type GroupMemberListView,
   type GroupMemberView,
@@ -79,23 +87,29 @@ function adaptMemberView(m: GroupMemberFullInfo): GroupMemberView {
   };
 }
 
-// 群详情：直接读 SDK 本地缓存（登录后已异步同步完成），不走 biz。
+// 群详情：已加入群读 SDK 本地缓存（登录后已异步同步完成）；
+// 退出 / 被移出后本地没有该群投影，回落到 biz 查询，保证非群成员也能查看群资料并申请加入。
 export async function getGroupDetail(groupID: string): Promise<GroupView> {
   const im = getIM();
-  if (!im?.currentUserID) throw new Error('未登录');
-  const info = await im.local.getGroup(groupID);
-  if (!info?.groupID) throw new Error('本地未找到群：' + groupID);
-  return adaptGroupView(info);
+  if (im?.currentUserID) {
+    const info = await im.local.getGroup(groupID);
+    if (info?.groupID) return adaptGroupView(info);
+  }
+  return bizGetGroup(groupID);
 }
 
-// 群成员列表：SDK local 不支持 keyword 搜索，这里先全量拉取再本地过滤 + 分页。
-// 群成员数一般不会太大，全量拉取开销可忽略。
+// 群成员列表：群成员走 SDK local（不支持 keyword 搜索，这里先全量拉取再本地过滤 + 分页，
+// 群成员数一般不会太大，全量拉取开销可忽略）；非群成员本地无投影，走 biz 分页接口。
 export async function listGroupMemberPage(
   groupID: string,
   page = 1,
   pageSize = 30,
   keyword = '',
+  fromLocal = true,
 ): Promise<GroupMemberListView> {
+  if (!fromLocal) {
+    return bizListGroupMembers(groupID, page, pageSize, keyword.trim() || undefined);
+  }
   const im = getIM();
   if (!im?.currentUserID) throw new Error('未登录');
 
@@ -105,6 +119,11 @@ export async function listGroupMemberPage(
     const p = await im.local.listGroupMembers(groupID, offset, LOCAL_PAGE_SIZE);
     all.push(...(p.items ?? []));
     if (!p.hasMore || !p.items?.length) break;
+  }
+
+  // 本地投影可能尚未同步到该群（如刚刚入群），群成员不会为空，回落到 biz 查询。
+  if (!all.length) {
+    return bizListGroupMembers(groupID, page, pageSize, keyword.trim() || undefined);
   }
 
   // keyword 过滤（子串匹配 userId 或 nickname）
@@ -143,4 +162,39 @@ export async function updateGroupInfo(
   req: GroupUpdateRequest,
 ): Promise<void> {
   await bizUpdateGroup(groupID, req);
+}
+
+// 设置 / 解除群管理员：biz 侧校验操作者必须是群主。
+export async function setGroupMemberAdmin(
+  groupID: string,
+  userID: string,
+  isAdmin: boolean,
+): Promise<void> {
+  const req = { userIDs: [userID] };
+  if (isAdmin) await addGroupAdmins(groupID, req);
+  else await removeGroupAdmins(groupID, req);
+}
+
+// 退出群：走 biz（goim QuitGroup）；群主需先转让才能退出。
+export async function quitGroup(groupID: string): Promise<void> {
+  await bizLeaveGroup(groupID);
+}
+
+// 入群申请列表：走 biz（申请记录只存在于 goim 服务端，本地缓存没有对应投影）。
+export function listGroupApplications(
+  groupID: string,
+  page = 1,
+  pageSize = 20,
+): Promise<GroupApplicationListView> {
+  return bizListGroupApplications(groupID, page, pageSize);
+}
+
+// 处理入群申请：biz 侧校验操作者为群主/管理员，goim 落库并推送通知。
+export async function handleGroupApplication(
+  groupID: string,
+  userID: string,
+  approve: boolean,
+  handleMsg = '',
+): Promise<void> {
+  await bizHandleGroupApplication(groupID, userID, { approve, handleMsg: handleMsg.trim() });
 }

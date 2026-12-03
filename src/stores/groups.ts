@@ -7,13 +7,22 @@ import { buildGroupConversationID } from '@goim/web-sdk';
 import {
   createGroup as createGroupRequest,
   getGroupDetail,
+  handleGroupApplication as handleGroupApplicationRequest,
+  listGroupApplications,
   listGroupMemberPage,
   listLocalGroups,
+  quitGroup,
   requestJoinGroup,
+  setGroupMemberAdmin,
   updateGroupInfo as updateGroupInfoRequest,
   type LocalGroupBrief,
 } from '@/services/chat/groups';
-import type { GroupMemberView, GroupUpdateRequest, GroupView } from '@/api/group/group';
+import type {
+  GroupApplicationView,
+  GroupMemberView,
+  GroupUpdateRequest,
+  GroupView,
+} from '@/api/group/group';
 import { errorMessage } from '@/utils/error';
 
 export interface CreateGroupInput {
@@ -52,10 +61,22 @@ export const useGroupsStore = defineStore('groups', () => {
   const memberError = ref('');
   const memberKeyword = ref('');
   const saving = ref(false);
+  // 正在调整角色的成员 userID，防重复提交并做行内 loading
+  const roleUpdatingID = ref('');
+  // —— 群信息页：入群申请（群主/管理员）——
+  const applications = ref<GroupApplicationView[]>([]);
+  const applicationTotal = ref(0);
+  const applicationLoading = ref(false);
+  const applicationError = ref('');
+  // 正在处理申请的申请人 userID，防重复提交
+  const applicationHandlingID = ref('');
+  // 正在退出群聊
+  const leaving = ref(false);
 
   let loadSeq = 0;
   let detailSeq = 0;
   let memberSeq = 0;
+  let applicationSeq = 0;
 
   async function refreshJoinedGroups(): Promise<void> {
     const seq = ++loadSeq;
@@ -78,12 +99,13 @@ export const useGroupsStore = defineStore('groups', () => {
   }
 
   // 入群申请：结果由 SDK 事件（GroupListSynced / MemberEnter / GroupApplicationAccepted）
-  // 驱动 refreshJoinedGroups 校准，不在本地乐观写入。
+  // 驱动 refreshJoinedGroups 校准；申请后主动校准一次，无需审批的群可立即切到成员视角。
   async function joinGroup(groupID: string, message: string): Promise<void> {
     if (joiningID.value) return;
     joiningID.value = groupID;
     try {
       await requestJoinGroup(groupID, message);
+      await refreshJoinedGroups();
     } finally {
       joiningID.value = '';
     }
@@ -150,7 +172,7 @@ export const useGroupsStore = defineStore('groups', () => {
     }
   }
 
-  // 成员分页：page=1 覆盖，后续页追加
+  // 成员分页：page=1 覆盖，后续页追加。群成员读 SDK 本地投影，非群成员（退出后被踢等）走 biz。
   async function loadGroupMembers(
     groupID: string,
     page = 1,
@@ -161,7 +183,13 @@ export const useGroupsStore = defineStore('groups', () => {
     memberError.value = '';
     if (page === 1) memberKeyword.value = keyword;
     try {
-      const result = await listGroupMemberPage(groupID, page, 30, keyword);
+      const result = await listGroupMemberPage(
+        groupID,
+        page,
+        30,
+        keyword,
+        isJoinedGroup(groupID),
+      );
       if (seq === memberSeq) {
         members.value = page === 1 ? result.items : [...members.value, ...result.items];
         memberTotal.value = result.total;
@@ -202,6 +230,94 @@ export const useGroupsStore = defineStore('groups', () => {
     }
   }
 
+  // 设置 / 解除成员管理员：仅群主可操作，成功后本地更新该成员角色（不重载分页）
+  async function setMemberAdmin(
+    groupID: string,
+    userID: string,
+    isAdmin: boolean,
+  ): Promise<void> {
+    if (!groupID || !userID || roleUpdatingID.value) return;
+    roleUpdatingID.value = userID;
+    memberError.value = '';
+    try {
+      await setGroupMemberAdmin(groupID, userID, isAdmin);
+      members.value = members.value.map((member) =>
+        member.userId === userID
+          ? { ...member, roleLevel: isAdmin ? 60 : 20 }
+          : member,
+      );
+    } catch (err) {
+      memberError.value = errorMessage(err);
+      throw err;
+    } finally {
+      roleUpdatingID.value = '';
+    }
+  }
+
+  // 入群申请分页：page=1 覆盖，后续页追加（仅群主/管理员可见）
+  async function loadGroupApplications(groupID: string, page = 1): Promise<void> {
+    const seq = ++applicationSeq;
+    applicationLoading.value = true;
+    applicationError.value = '';
+    try {
+      const result = await listGroupApplications(groupID, page, 30);
+      if (seq === applicationSeq) {
+        applications.value =
+          page === 1 ? result.items : [...applications.value, ...result.items];
+        applicationTotal.value = result.total;
+      }
+    } catch (err) {
+      if (seq === applicationSeq) applicationError.value = errorMessage(err);
+    } finally {
+      if (seq === applicationSeq) applicationLoading.value = false;
+    }
+  }
+
+  // 处理入群申请：先更新该条状态，同意时刷新成员列表让新成员即时可见。
+  async function handleGroupApplication(
+    groupID: string,
+    userID: string,
+    approve: boolean,
+  ): Promise<void> {
+    if (!groupID || !userID || applicationHandlingID.value) return;
+    applicationHandlingID.value = userID;
+    applicationError.value = '';
+    try {
+      await handleGroupApplicationRequest(groupID, userID, approve);
+      applications.value = applications.value.map((item) =>
+        item.userId === userID
+          ? { ...item, handleResult: approve ? 1 : -1, handleTime: new Date().toISOString() }
+          : item,
+      );
+      if (approve) await loadGroupMembers(groupID, 1, memberKeyword.value);
+    } catch (err) {
+      applicationError.value = errorMessage(err);
+      throw err;
+    } finally {
+      applicationHandlingID.value = '';
+    }
+  }
+
+  // 退出群聊：成功后从本地群投影移除并清空群信息页状态（路由由视图层负责）
+  async function leaveGroup(groupID: string): Promise<void> {
+    if (!groupID || leaving.value) return;
+    leaving.value = true;
+    detailError.value = '';
+    try {
+      await quitGroup(groupID);
+      joinedGroupIDs.value = joinedGroupIDs.value.filter((id) => id !== groupID);
+      const next = { ...groupProfiles.value };
+      delete next[groupID];
+      groupProfiles.value = next;
+      clearGroupDetail();
+    } catch (err) {
+      detailError.value = errorMessage(err);
+      throw err;
+    } finally {
+      leaving.value = false;
+    }
+  }
+
   function clearGroupDetail(): void {
     detail.value = null;
     detailError.value = '';
@@ -209,8 +325,13 @@ export const useGroupsStore = defineStore('groups', () => {
     memberTotal.value = 0;
     memberError.value = '';
     memberKeyword.value = '';
+    applications.value = [];
+    applicationTotal.value = 0;
+    applicationError.value = '';
+    applicationHandlingID.value = '';
     detailSeq += 1;
     memberSeq += 1;
+    applicationSeq += 1;
   }
 
   // 群名称 / 群头像：优先取群投影，缺失时返回空串由调用方兜底。
@@ -239,6 +360,8 @@ export const useGroupsStore = defineStore('groups', () => {
     loadSeq += 1;
     clearGroupDetail();
     saving.value = false;
+    roleUpdatingID.value = '';
+    leaving.value = false;
   }
 
   return {
@@ -257,13 +380,24 @@ export const useGroupsStore = defineStore('groups', () => {
     memberError,
     memberKeyword,
     saving,
+    roleUpdatingID,
+    applications,
+    applicationTotal,
+    applicationLoading,
+    applicationError,
+    applicationHandlingID,
+    leaving,
     isJoinedGroup,
     refreshJoinedGroups,
     joinGroup,
     createGroup,
     loadGroupDetail,
     loadGroupMembers,
+    loadGroupApplications,
+    handleGroupApplication,
     updateGroupInfo,
+    setMemberAdmin,
+    leaveGroup,
     clearGroupDetail,
     groupConversationIDFor,
     groupNameOf,

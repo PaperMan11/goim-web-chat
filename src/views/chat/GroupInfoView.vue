@@ -25,6 +25,8 @@ const ROLE_LABEL: Record<number, string> = { 100: '群主', 60: '管理员', 20:
 const isOwner = computed(
   () => Boolean(groups.detail) && groups.detail?.ownerUserID === auth.userId,
 );
+// 是否为群成员：退出 / 被移出后仍可查看群资料，但只提供「加入群聊」入口
+const isMember = computed(() => groups.isJoinedGroup(groupID.value));
 const myRole = computed(
   () => groups.members.find((member) => member.userId === auth.userId)?.roleLevel ?? 0,
 );
@@ -84,7 +86,111 @@ function roleLabel(roleLevel: number): string {
   return ROLE_LABEL[roleLevel] ?? '';
 }
 
+// ———— 成员角色：仅群主可设置 / 取消管理员 ————
+async function toggleAdmin(member: { userId: string; roleLevel: number }): Promise<void> {
+  if (!isOwner.value || member.userId === auth.userId || member.roleLevel >= 100) return;
+  try {
+    await groups.setMemberAdmin(groupID.value, member.userId, member.roleLevel < 60);
+  } catch {
+    // 错误由 store 写入 memberError，页面顶部统一展示
+  }
+}
+
+// ———— 入群申请：仅群主 / 管理员可见 ————
+const applicationLoaded = ref(false);
+const applicationPage = ref(1);
+const hasMoreApplications = computed(
+  () => groups.applications.length < groups.applicationTotal,
+);
+// 已加载批次中的未处理数量，用于标题角标提示
+const pendingApplications = computed(
+  () => groups.applications.filter((item) => item.handleResult === 0).length,
+);
+
+async function loadApplications(): Promise<void> {
+  applicationPage.value = 1;
+  await groups.loadGroupApplications(groupID.value, 1);
+}
+
+async function loadMoreApplications(): Promise<void> {
+  applicationPage.value += 1;
+  await groups.loadGroupApplications(groupID.value, applicationPage.value);
+}
+
+// 角色依赖成员列表，加载完成后才知道是否有管理权限，因此用 watch 而不是 onMounted。
+watch(canEdit, async (manage) => {
+  if (!manage || applicationLoaded.value) return;
+  applicationLoaded.value = true;
+  await loadApplications();
+});
+
+async function handleApplication(
+  application: { userId: string },
+  approve: boolean,
+): Promise<void> {
+  try {
+    await groups.handleGroupApplication(groupID.value, application.userId, approve);
+    // 同意后 store 会重载成员第一页，这里同步页码避免「加载更多」跳页
+    if (approve) page.value = 1;
+  } catch {
+    // 错误由 store 写入 applicationError，页面顶部统一展示
+  }
+}
+
+watch(
+  () => groups.applications.map((item) => item.userId).join(','),
+  async () => {
+    const ids = groups.applications.map((item) => item.userId).filter(Boolean);
+    if (ids.length) await profiles.ensureProfiles(ids);
+  },
+);
+
+// ———— 退出群聊 ————
+const confirmLeave = ref(false);
+
+async function doLeave(): Promise<void> {
+  try {
+    await groups.leaveGroup(groupID.value);
+    confirmLeave.value = false;
+    void router.push({ name: 'chat' });
+  } catch {
+    confirmLeave.value = false;
+  }
+}
+
+// ———— 加入群聊（非群成员）————
+const joinMsg = ref('');
+const joinApplied = ref(false);
+const joinError = ref('');
+
+async function doJoin(): Promise<void> {
+  if (groups.joiningID) return;
+  joinError.value = '';
+  try {
+    await groups.joinGroup(groupID.value, joinMsg.value);
+    joinMsg.value = '';
+    // 需审批的群提交后仍不是成员，本地标记为已申请
+    joinApplied.value = !groups.isJoinedGroup(groupID.value);
+  } catch (err) {
+    joinError.value = errorMessage(err);
+  }
+}
+
+// 入群成功后（免审批直接入群 / 管理员通过申请）刷新成员视角
+watch(isMember, async (member, wasMember) => {
+  if (!member || wasMember) return;
+  joinApplied.value = false;
+  await groups.loadGroupDetail(groupID.value);
+  page.value = 1;
+  await groups.loadGroupMembers(groupID.value, 1, keyword.value.trim());
+});
+
 function backToChat(): void {
+  // 非群成员没有可进入的群会话，直接回会话列表
+  if (!isMember.value) {
+    void router.push({ name: 'chat' });
+    return;
+  }
   void router.push({
     name: 'chat-conversation',
     params: { conversationID: groups.groupConversationIDFor(groupID.value) },
@@ -98,6 +204,9 @@ function openProfile(userId: string): void {
 
 onMounted(async () => {
   if (!groupID.value) return;
+  // 直接打开群信息页时本地群列表可能尚未同步，先校准成员身份，
+  // 避免把群成员误判为非成员并展示「加入群聊」。
+  if (!groups.joinedGroupIDs.length) await groups.refreshJoinedGroups();
   await groups.loadGroupDetail(groupID.value);
   await groups.loadGroupMembers(groupID.value, 1);
 });
@@ -233,6 +342,115 @@ onBeforeUnmount(() => {
         </div>
       </section>
 
+      <!-- 入群申请（群主 / 管理员） -->
+      <section v-if="canEdit" class="mb-5">
+        <div class="mb-2 flex items-center justify-between">
+          <h3 class="flex items-center gap-1.5 text-xs font-medium text-slate-500">
+            入群申请（{{ groups.applicationTotal }}）
+            <span
+              v-if="pendingApplications"
+              class="rounded bg-amber-50 px-1.5 py-0.5 text-[11px] text-amber-600"
+            >
+              {{ pendingApplications }} 待处理
+            </span>
+          </h3>
+          <button
+            type="button"
+            class="h-7 rounded border border-slate-200 px-2 text-xs text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+            :disabled="groups.applicationLoading"
+            @click="loadApplications"
+          >
+            {{ groups.applicationLoading ? '读取中…' : '刷新' }}
+          </button>
+        </div>
+
+        <p v-if="groups.applicationError" class="py-3 text-xs text-red-500">
+          {{ groups.applicationError }}
+        </p>
+        <EmptyState
+          v-else-if="!groups.applications.length"
+          :title="groups.applicationLoading ? '读取中…' : '暂无入群申请'"
+          desc="他人申请加入该群时会显示在这里"
+        />
+        <ul
+          v-else
+          class="divide-y divide-slate-100 overflow-hidden rounded-lg ring-1 ring-slate-200"
+        >
+          <li
+            v-for="application in groups.applications"
+            :key="application.userId"
+            class="flex items-center gap-3 px-3 py-2.5 hover:bg-slate-50"
+          >
+            <button type="button" class="shrink-0" @click="openProfile(application.userId)">
+              <Avatar
+                size="sm"
+                :src="profiles.avatarOf(application.userId) || application.faceURL"
+                :name="
+                  profiles.nicknameOf(application.userId, application.nickname) ||
+                  application.userId
+                "
+              />
+            </button>
+            <div class="min-w-0 flex-1">
+              <p class="truncate text-sm text-slate-800">
+                {{
+                  profiles.nicknameOf(application.userId, application.nickname) ||
+                  application.userId
+                }}
+              </p>
+              <p v-if="application.reqMsg" class="truncate text-xs text-slate-500">
+                {{ application.reqMsg }}
+              </p>
+              <p class="truncate text-[11px] text-slate-400">
+                {{ formatDateTime(application.reqTime) }}
+              </p>
+            </div>
+            <div class="flex shrink-0 items-center gap-2">
+              <template v-if="application.handleResult === 0">
+                <button
+                  type="button"
+                  class="rounded bg-blue-600 px-2 py-0.5 text-[11px] text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+                  :disabled="groups.applicationHandlingID === application.userId"
+                  @click="handleApplication(application, true)"
+                >
+                  同意
+                </button>
+                <button
+                  type="button"
+                  class="rounded border border-slate-200 px-2 py-0.5 text-[11px] text-slate-600 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+                  :disabled="groups.applicationHandlingID === application.userId"
+                  @click="handleApplication(application, false)"
+                >
+                  拒绝
+                </button>
+              </template>
+              <span
+                v-else
+                class="rounded px-1.5 py-0.5 text-[11px]"
+                :class="
+                  application.handleResult === 1
+                    ? 'bg-emerald-50 text-emerald-600'
+                    : 'bg-slate-100 text-slate-500'
+                "
+              >
+                {{ application.handleResult === 1 ? '已同意' : '已拒绝' }}
+              </span>
+            </div>
+          </li>
+        </ul>
+
+        <div v-if="hasMoreApplications" class="mt-2 text-center">
+          <button
+            type="button"
+            class="text-xs text-blue-600 hover:underline disabled:opacity-50"
+            :disabled="groups.applicationLoading"
+            @click="loadMoreApplications"
+          >
+            {{ groups.applicationLoading ? '加载中…' : '加载更多' }}
+          </button>
+        </div>
+      </section>
+
       <!-- 成员列表 -->
       <section>
         <div class="mb-2 flex items-center justify-between">
@@ -286,17 +504,28 @@ onBeforeUnmount(() => {
               </p>
               <p class="truncate text-xs text-slate-400">{{ member.userId }}</p>
             </div>
-            <span
-              v-if="roleLabel(member.roleLevel)"
-              class="shrink-0 rounded px-1.5 py-0.5 text-[11px]"
-              :class="
-                member.roleLevel >= 60
-                  ? 'bg-amber-50 text-amber-600'
-                  : 'bg-slate-100 text-slate-500'
-              "
-            >
-              {{ roleLabel(member.roleLevel) }}
-            </span>
+            <div class="flex shrink-0 items-center gap-2">
+              <span
+                v-if="roleLabel(member.roleLevel)"
+                class="rounded px-1.5 py-0.5 text-[11px]"
+                :class="
+                  member.roleLevel >= 60
+                    ? 'bg-amber-50 text-amber-600'
+                    : 'bg-slate-100 text-slate-500'
+                "
+              >
+                {{ roleLabel(member.roleLevel) }}
+              </span>
+              <button
+                v-if="isOwner && member.userId !== auth.userId && member.roleLevel < 100"
+                type="button"
+                class="rounded border border-slate-200 px-2 py-0.5 text-[11px] text-slate-600 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+                :disabled="groups.roleUpdatingID === member.userId"
+                @click="toggleAdmin(member)"
+              >
+                {{ member.roleLevel >= 60 ? '取消管理员' : '设为管理员' }}
+              </button>
+            </div>
           </li>
         </ul>
 
@@ -308,6 +537,70 @@ onBeforeUnmount(() => {
             @click="loadMore"
           >
             {{ groups.memberLoading ? '加载中…' : '加载更多' }}
+          </button>
+        </div>
+      </section>
+
+      <!-- 非群成员：加入群聊 -->
+      <section v-if="!isMember" class="mt-6 border-t border-slate-200 pt-4">
+        <template v-if="joinApplied">
+          <span class="rounded bg-slate-200 px-2 py-0.5 text-xs text-slate-500">
+            入群申请已发送，等待管理员通过
+          </span>
+        </template>
+        <template v-else>
+          <div class="flex flex-wrap items-center gap-2">
+            <input
+              v-model="joinMsg"
+              maxlength="255"
+              placeholder="申请信息（可选）"
+              class="h-8 min-w-0 flex-1 rounded border border-slate-200 px-2 text-xs outline-none focus:border-green-400 sm:flex-none sm:w-56"
+            />
+            <button
+              type="button"
+              class="rounded bg-green-600 px-3 py-1.5 text-xs text-white hover:bg-green-500 disabled:cursor-not-allowed disabled:opacity-50"
+              :disabled="Boolean(groups.joiningID)"
+              @click="doJoin"
+            >
+              {{ groups.joiningID ? '申请中…' : '加入群聊' }}
+            </button>
+          </div>
+          <p v-if="groups.detail?.joinApproval" class="mt-1 text-xs text-slate-400">
+            该群开启了入群验证，提交申请后需管理员通过
+          </p>
+        </template>
+        <p v-if="joinError" class="mt-1 text-xs text-red-500">{{ joinError }}</p>
+      </section>
+
+      <!-- 退出群聊 -->
+      <section v-else class="mt-6 border-t border-slate-200 pt-4">
+        <template v-if="!confirmLeave">
+          <button
+            type="button"
+            class="rounded border border-red-200 bg-white px-3 py-1.5 text-xs text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+            :disabled="isOwner || groups.leaving"
+            @click="confirmLeave = true"
+          >
+            退出群聊
+          </button>
+          <p v-if="isOwner" class="mt-1 text-xs text-slate-400">群主需先转让群主后才能退出</p>
+        </template>
+        <div v-else class="flex items-center gap-2">
+          <span class="text-xs text-slate-500">确认退出该群？</span>
+          <button
+            type="button"
+            class="rounded bg-red-600 px-3 py-1 text-xs text-white hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-50"
+            :disabled="groups.leaving"
+            @click="doLeave"
+          >
+            {{ groups.leaving ? '退出中…' : '确认退出' }}
+          </button>
+          <button
+            type="button"
+            class="rounded border border-slate-200 bg-white px-3 py-1 text-xs text-slate-600 hover:bg-slate-100"
+            @click="confirmLeave = false"
+          >
+            取消
           </button>
         </div>
       </section>
