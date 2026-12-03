@@ -402,19 +402,24 @@ export async function retryIM(): Promise<void> {
   }
 }
 
-export async function logoutAccount(): Promise<void> {
+// clearData=false（默认）：IndexedDB 按 owner 分区，不同用户互不影响，
+// 保留旧用户缓存省一次全量同步；clearData=true 为「清除本地数据退出」，
+// 登出同时清空本机该用户的 IndexedDB 缓存（消息/会话/关系投影需重新全量同步）。
+export async function logoutAccount(clearData = false): Promise<void> {
   // 先停续期，避免登出过程中定时器又兑换一次 token
   stopIMTokenRenewal();
+  // SDK 登出必须先于 biz 登出：biz 登出会踢线触发 ForceLogout → expireSession()
+  // （logoutIM(false) 清空 SDK 用户身份 + 整页跳登录页），顺序颠倒会导致
+  // Logout(clearData) 时 c.userID 已被清空而跳过清除，甚至页面销毁后不再执行
+  try {
+    await logoutIM(clearData);
+  } catch {
+    // ignore：wasm 未加载、WS 已断开等
+  }
   try {
     await account.logout();
   } catch {
     // 服务端失败也要清理本地
-  }
-  // clearData=false：IndexedDB 按 owner 分区，不同用户互不影响，保留旧用户缓存省一次全量同步
-  try {
-    await logoutIM(false);
-  } catch {
-    // ignore
   }
   const auth = useAuthStore();
   auth.reset();

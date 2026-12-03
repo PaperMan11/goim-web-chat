@@ -115,10 +115,13 @@ async function onRetry(): Promise<void> {
   await retryIM();
 }
 
-async function onLogout(): Promise<void> {
-  await logoutAccount();
+async function onLogout(clearData = false): Promise<void> {
+  await logoutAccount(clearData);
   await router.push('/login');
 }
+
+// 清除本地数据为破坏性操作，先确认再执行
+const confirmClearLogout = ref(false);
 </script>
 
 <template>
@@ -238,9 +241,41 @@ async function onLogout(): Promise<void> {
       </section>
 
       <section class="rounded-lg bg-white p-4 ring-1 ring-slate-200">
-        <button class="text-sm text-red-500 hover:text-red-600" @click="onLogout">
-          退出登录
-        </button>
+        <div class="space-y-2">
+          <button class="text-sm text-red-500 hover:text-red-600" @click="onLogout()">
+            退出登录
+          </button>
+          <template v-if="!confirmClearLogout">
+            <button
+              type="button"
+              class="block text-xs text-slate-400 hover:text-red-500"
+              @click="confirmClearLogout = true"
+            >
+              退出登录并清除本地数据
+            </button>
+          </template>
+          <template v-else>
+            <p class="text-xs text-slate-500">
+              将清除本机该账号的消息缓存，下次登录需重新全量同步，确认退出？
+            </p>
+            <div class="flex items-center gap-2">
+              <button
+                type="button"
+                class="rounded bg-red-600 px-3 py-1 text-xs text-white hover:bg-red-500"
+                @click="onLogout(true)"
+              >
+                确认清除并退出
+              </button>
+              <button
+                type="button"
+                class="rounded border border-slate-200 bg-white px-3 py-1 text-xs text-slate-600 hover:bg-slate-100"
+                @click="confirmClearLogout = false"
+              >
+                取消
+              </button>
+            </div>
+          </template>
+        </div>
       </section>
     </main>
   </div>
