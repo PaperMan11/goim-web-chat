@@ -4,6 +4,7 @@ import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
 import {
   ContentType,
+  ConversationGroupStatus,
   MsgStatus,
   SessionType,
   parseConversationID,
@@ -119,13 +120,20 @@ export const useChatStore = defineStore('chat', () => {
   function upsertConversations(list: Conversation[]): void {
     for (const conv of list) {
       if (!conv?.conversationID) continue;
+      // groupStatus=0（在群）时 SDK 序列化会省略该字段，整对象合并无法把内存中的
+      // 旧值（退群 1 / 解散 2）复位，重新入群后会被一直判为非群成员。合并前显式
+      // 归一：字段缺失即 Normal，退群/解散仍以显式值保留。
+      const next: Conversation = {
+        ...conv,
+        groupStatus: conv.groupStatus ?? ConversationGroupStatus.Normal,
+      };
       const index = conversations.value.findIndex(
-        (item) => item.conversationID === conv.conversationID,
+        (item) => item.conversationID === next.conversationID,
       );
       if (index >= 0) {
-        conversations.value[index] = { ...conversations.value[index], ...conv };
+        conversations.value[index] = { ...conversations.value[index], ...next };
       } else {
-        conversations.value.push({ ...conv });
+        conversations.value.push({ ...next });
       }
     }
     sortConversations();
@@ -136,6 +144,22 @@ export const useChatStore = defineStore('chat', () => {
       (conv) => conv.conversationID !== conversationID,
     );
     delete messagesByConversation.value[conversationID];
+  }
+
+  // 群会话状态：读 SDK Conversation.groupStatus（0 在群 / 1 已退群或被移出 / 2 群已解散）。
+  // 服务端对正常在群的会话省略该字段，这里统一归一为 Normal；本地会话列表没有该群时
+  // 返回 undefined，由调用方回退本地群投影判断。
+  function groupStatusOf(groupID: string): number | undefined {
+    const conv = conversations.value.find((item) => item.groupID === groupID);
+    return conv ? (conv.groupStatus ?? ConversationGroupStatus.Normal) : undefined;
+  }
+
+  // 本地即时改写群会话状态：退群 / 免审批入群后先于服务端会话更新事件生效，
+  // 事件到达后由 loadCachedConversations 以本地库中的最新状态覆盖。
+  function setGroupStatus(groupID: string, status: number): void {
+    conversations.value = conversations.value.map((conv) =>
+      conv.groupID === groupID ? { ...conv, groupStatus: status } : conv,
+    );
   }
 
   // 乐观消息没有 conversationID 时无法归属会话，直接忽略，避免串会话
@@ -404,6 +428,8 @@ export const useChatStore = defineStore('chat', () => {
     totalUnread,
     upsertConversations,
     removeConversation,
+    groupStatusOf,
+    setGroupStatus,
     upsertMessages,
     markSent,
     markFailed,

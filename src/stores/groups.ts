@@ -2,7 +2,9 @@
 
 import { ref } from 'vue';
 import { defineStore } from 'pinia';
-import { buildGroupConversationID } from '@goim/web-sdk';
+import { buildGroupConversationID, ConversationGroupStatus } from '@goim/web-sdk';
+
+import { useChatStore } from '@/stores/chat';
 
 import {
   createGroup as createGroupRequest,
@@ -98,21 +100,34 @@ export const useGroupsStore = defineStore('groups', () => {
     }
   }
 
-  // 入群申请：结果由 SDK 事件（GroupListSynced / MemberEnter / GroupApplicationAccepted）
-  // 驱动 refreshJoinedGroups 校准；申请后主动校准一次，无需审批的群可立即切到成员视角。
+  // 提交入群申请：成员身份完全由 SDK 事件驱动（GroupListSynced / MemberEnter /
+  // GroupApplicationAccepted → groups-changed；免审批入群由服务端复位群会话 groupStatus）。
+  // 不能拿 refreshJoinedGroups 的结果乐观置为在群：退群后本地群投影要等后续群同步
+  // 才会删除（退群者本人收不到 MemberQuit，本地群列表仍是旧值），需审批的群会被
+  // 误判为已入群，把「申请已发送」提示吞掉。
   async function joinGroup(groupID: string, message: string): Promise<void> {
     if (joiningID.value) return;
     joiningID.value = groupID;
     try {
       await requestJoinGroup(groupID, message);
-      await refreshJoinedGroups();
     } finally {
       joiningID.value = '';
     }
   }
 
+  // 是否在群：以 SDK 会话 Conversation.groupStatus 为准——退群/被移出后本地群投影会被
+  // 删除，只有会话仍保留只读状态，投影无法区分「从未加入」与「已退出」。
+  // 本地尚无该群会话（如刚建群、会话尚未载入）时回退本地群投影。
   function isJoinedGroup(groupID: string): boolean {
-    return Boolean(groupID) && joinedGroupIDs.value.includes(groupID);
+    if (!groupID) return false;
+    const status = useChatStore().groupStatusOf(groupID);
+    if (status !== undefined) {
+      return (
+        status !== ConversationGroupStatus.Quit &&
+        status !== ConversationGroupStatus.Dismissed
+      );
+    }
+    return joinedGroupIDs.value.includes(groupID);
   }
 
   // 创建群聊：成功后乐观把新群计入已加入（创建者必然是群成员），
@@ -305,6 +320,8 @@ export const useGroupsStore = defineStore('groups', () => {
     detailError.value = '';
     try {
       await quitGroup(groupID);
+      // 会话即时置为退群只读，避免服务端会话更新事件到达前仍被判定为在群
+      useChatStore().setGroupStatus(groupID, ConversationGroupStatus.Quit);
       joinedGroupIDs.value = joinedGroupIDs.value.filter((id) => id !== groupID);
       const next = { ...groupProfiles.value };
       delete next[groupID];

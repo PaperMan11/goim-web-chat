@@ -7,6 +7,7 @@ import { useRoute, useRouter } from 'vue-router';
 import Avatar from '@/components/common/Avatar.vue';
 import EmptyState from '@/components/common/EmptyState.vue';
 import { useAuthStore } from '@/stores/auth';
+import { useChatStore } from '@/stores/chat';
 import { useGroupsStore } from '@/stores/groups';
 import { useProfilesStore } from '@/stores/profiles';
 import { errorMessage } from '@/utils/error';
@@ -14,6 +15,7 @@ import { formatDateTime } from '@/utils/time';
 
 const route = useRoute();
 const router = useRouter();
+const chat = useChatStore();
 const groups = useGroupsStore();
 const auth = useAuthStore();
 const profiles = useProfilesStore();
@@ -25,7 +27,8 @@ const ROLE_LABEL: Record<number, string> = { 100: '群主', 60: '管理员', 20:
 const isOwner = computed(
   () => Boolean(groups.detail) && groups.detail?.ownerUserID === auth.userId,
 );
-// 是否为群成员：退出 / 被移出后仍可查看群资料，但只提供「加入群聊」入口
+// 是否为群成员：以 SDK 会话 groupStatus 为准；退出 / 被移出后会话仍保留但为只读状态，
+// 页面照常展示群资料，只提供「加入群聊」入口
 const isMember = computed(() => groups.isJoinedGroup(groupID.value));
 const myRole = computed(
   () => groups.members.find((member) => member.userId === auth.userId)?.roleLevel ?? 0,
@@ -204,8 +207,10 @@ function openProfile(userId: string): void {
 
 onMounted(async () => {
   if (!groupID.value) return;
-  // 直接打开群信息页时本地群列表可能尚未同步，先校准成员身份，
-  // 避免把群成员误判为非成员并展示「加入群聊」。
+  // 成员身份以会话 Conversation.groupStatus 为准，直接打开群信息页时
+  // 本地会话可能尚未载入内存，先读一次，避免把群成员误判为非成员。
+  if (!chat.conversations.length) await chat.loadCachedConversations();
+  // 本地群列表可能尚未同步，校准一次以兜底会话缺失时的成员判断
   if (!groups.joinedGroupIDs.length) await groups.refreshJoinedGroups();
   await groups.loadGroupDetail(groupID.value);
   await groups.loadGroupMembers(groupID.value, 1);
