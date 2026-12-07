@@ -10,6 +10,7 @@ import {
   createGroup as createGroupRequest,
   getGroupDetail,
   handleGroupApplication as handleGroupApplicationRequest,
+  inviteGroupMembers as inviteGroupMembersRequest,
   listGroupApplications,
   listGroupMemberPage,
   listLocalGroups,
@@ -38,6 +39,8 @@ export interface GroupEditInput {
   groupName?: string;
   introduction?: string;
   notification?: string;
+  // 入群验证方式：0 申请需验证/邀请直接入；1 全部需验证；2 直接加入
+  needVerification?: number;
 }
 
 export const useGroupsStore = defineStore('groups', () => {
@@ -74,6 +77,8 @@ export const useGroupsStore = defineStore('groups', () => {
   const applicationHandlingID = ref('');
   // 正在退出群聊
   const leaving = ref(false);
+  // 正在邀请成员入群
+  const inviting = ref(false);
 
   let loadSeq = 0;
   let detailSeq = 0;
@@ -226,6 +231,8 @@ export const useGroupsStore = defineStore('groups', () => {
         groupName: input.groupName?.trim() || null,
         introduction: input.introduction?.trim() ?? null,
         notification: input.notification?.trim() ?? null,
+        needVerification:
+          input.needVerification === undefined ? null : input.needVerification,
       };
       await updateGroupInfoRequest(groupID, req);
       await loadGroupDetail(groupID);
@@ -266,6 +273,27 @@ export const useGroupsStore = defineStore('groups', () => {
       throw err;
     } finally {
       roleUpdatingID.value = '';
+    }
+  }
+
+  // 邀请好友入群：提交后刷新成员列表（直接入群的会即时出现，需审批的走申请流）。
+  async function inviteMembers(
+    groupID: string,
+    invitedUserIDs: string[],
+    reason = '',
+  ): Promise<void> {
+    if (!groupID || !invitedUserIDs.length || inviting.value) return;
+    inviting.value = true;
+    memberError.value = '';
+    try {
+      await inviteGroupMembersRequest(groupID, invitedUserIDs, reason);
+      // 服务端会推 MemberEnter / 群变更通知驱动本地刷新，这里主动重读一次避免延迟
+      await loadGroupMembers(groupID, 1, memberKeyword.value);
+    } catch (err) {
+      memberError.value = errorMessage(err);
+      throw err;
+    } finally {
+      inviting.value = false;
     }
   }
 
@@ -379,6 +407,7 @@ export const useGroupsStore = defineStore('groups', () => {
     saving.value = false;
     roleUpdatingID.value = '';
     leaving.value = false;
+    inviting.value = false;
   }
 
   return {
@@ -404,6 +433,7 @@ export const useGroupsStore = defineStore('groups', () => {
     applicationError,
     applicationHandlingID,
     leaving,
+    inviting,
     isJoinedGroup,
     refreshJoinedGroups,
     joinGroup,
@@ -414,6 +444,7 @@ export const useGroupsStore = defineStore('groups', () => {
     handleGroupApplication,
     updateGroupInfo,
     setMemberAdmin,
+    inviteMembers,
     leaveGroup,
     clearGroupDetail,
     groupConversationIDFor,

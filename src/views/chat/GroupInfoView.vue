@@ -3,11 +3,13 @@
 
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { NeedVerification } from '@goim/web-sdk';
 
 import Avatar from '@/components/common/Avatar.vue';
 import EmptyState from '@/components/common/EmptyState.vue';
 import { useAuthStore } from '@/stores/auth';
 import { useChatStore } from '@/stores/chat';
+import { useContactsStore } from '@/stores/contacts';
 import { useGroupsStore } from '@/stores/groups';
 import { useProfilesStore } from '@/stores/profiles';
 import { errorMessage } from '@/utils/error';
@@ -19,6 +21,7 @@ const chat = useChatStore();
 const groups = useGroupsStore();
 const auth = useAuthStore();
 const profiles = useProfilesStore();
+const contacts = useContactsStore();
 
 const groupID = computed(() => String(route.params.groupId ?? ''));
 
@@ -37,8 +40,20 @@ const canEdit = computed(() => isOwner.value || myRole.value >= 60);
 
 // ———— 编辑群资料 ————
 const editing = ref(false);
-const form = reactive({ groupName: '', introduction: '', notification: '' });
+const form = reactive({
+  groupName: '',
+  introduction: '',
+  notification: '',
+  needVerification: 0,
+});
 const saveError = ref('');
+
+// 入群验证方式选项，对应 SDK NeedVerification
+const VERIFICATION_OPTIONS = [
+  { value: NeedVerification.ApplyNeedVerifyInviteDirect, label: '申请需验证，邀请直接入群' },
+  { value: NeedVerification.AllNeedVerify, label: '所有人都需验证' },
+  { value: NeedVerification.DirectJoin, label: '直接加入，无需验证' },
+];
 
 function startEdit(): void {
   const detail = groups.detail;
@@ -46,6 +61,7 @@ function startEdit(): void {
   form.groupName = detail.groupName;
   form.introduction = detail.introduction ?? '';
   form.notification = detail.notification ?? '';
+  form.needVerification = detail.needVerification ?? 0;
   saveError.value = '';
   editing.value = true;
 }
@@ -63,6 +79,7 @@ async function save(): Promise<void> {
       groupName: form.groupName,
       introduction: form.introduction,
       notification: form.notification,
+      needVerification: form.needVerification,
     });
     editing.value = false;
   } catch (err) {
@@ -96,6 +113,67 @@ async function toggleAdmin(member: { userId: string; roleLevel: number }): Promi
     await groups.setMemberAdmin(groupID.value, member.userId, member.roleLevel < 60);
   } catch {
     // 错误由 store 写入 memberError，页面顶部统一展示
+  }
+}
+
+// ———— 邀请成员入群（群成员可见）————
+const showInvite = ref(false);
+const inviteKeyword = ref('');
+const inviteSelected = ref<string[]>([]);
+const inviteReason = ref('');
+const inviteError = ref('');
+
+// 可选好友：排除已在群内（当前已加载的成员）的好友
+const inviteableFriends = computed(() => {
+  const memberIds = new Set(groups.members.map((m) => m.userId));
+  const key = inviteKeyword.value.trim().toLowerCase();
+  const list = contacts.friends.filter((f) => !memberIds.has(f.userId));
+  if (!key) return list;
+  return list.filter(
+    (f) =>
+      (f.remark || profiles.nicknameOf(f.userId, f.nickname)).toLowerCase().includes(key) ||
+      f.userId.toLowerCase().includes(key),
+  );
+});
+
+function friendName(friend: { userId: string; remark?: string; nickname?: string }): string {
+  return friend.remark || profiles.nicknameOf(friend.userId, friend.nickname);
+}
+
+function isInviteSelected(userId: string): boolean {
+  return inviteSelected.value.includes(userId);
+}
+
+function toggleInvite(userId: string): void {
+  inviteSelected.value = isInviteSelected(userId)
+    ? inviteSelected.value.filter((id) => id !== userId)
+    : [...inviteSelected.value, userId];
+}
+
+function openInvite(): void {
+  inviteSelected.value = [];
+  inviteReason.value = '';
+  inviteError.value = '';
+  inviteKeyword.value = '';
+  showInvite.value = true;
+  if (!contacts.friends.length) void contacts.refreshFriends();
+}
+
+function closeInvite(): void {
+  showInvite.value = false;
+}
+
+async function submitInvite(): Promise<void> {
+  if (!inviteSelected.value.length || groups.inviting) return;
+  inviteError.value = '';
+  try {
+    await groups.inviteMembers(groupID.value, inviteSelected.value, inviteReason.value);
+    inviteSelected.value = [];
+    inviteReason.value = '';
+    page.value = 1;
+    showInvite.value = false;
+  } catch (err) {
+    inviteError.value = errorMessage(err);
   }
 }
 
@@ -225,6 +303,15 @@ watch(
   },
 );
 
+// 邀请面板：好友列表变化时按需 ensure 资料
+watch(
+  () => contacts.friends.map((f) => f.userId).join(','),
+  async () => {
+    const ids = contacts.friends.map((f) => f.userId).filter(Boolean);
+    if (ids.length) await profiles.ensureProfiles(ids);
+  },
+);
+
 onBeforeUnmount(() => {
   groups.clearGroupDetail();
 });
@@ -232,7 +319,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div
-    class="flex h-full min-h-0 flex-col overflow-hidden rounded-lg bg-white ring-1 ring-slate-200"
+    class="relative flex h-full min-h-0 flex-col overflow-hidden rounded-lg bg-white ring-1 ring-slate-200"
   >
     <header class="flex items-center gap-3 border-b border-slate-200 px-4 py-2.5">
       <button
@@ -305,6 +392,24 @@ onBeforeUnmount(() => {
             maxlength="500"
             class="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-blue-400"
           />
+        </label>
+        <label class="block">
+          <span class="mb-1 block text-xs font-medium text-slate-500">入群验证方式</span>
+          <select
+            v-model.number="form.needVerification"
+            class="h-9 w-full rounded-lg border border-slate-200 px-2 text-sm outline-none focus:border-blue-400"
+          >
+            <option
+              v-for="option in VERIFICATION_OPTIONS"
+              :key="option.value"
+              :value="option.value"
+            >
+              {{ option.label }}
+            </option>
+          </select>
+          <span class="mt-1 block text-[11px] text-slate-400">
+            控制他人申请 / 被邀请入群时是否需要管理员审批
+          </span>
         </label>
         <div class="flex justify-end gap-2">
           <button
@@ -463,6 +568,14 @@ onBeforeUnmount(() => {
             群成员（{{ groups.memberTotal }}）
           </h3>
           <div class="flex items-center gap-1">
+            <button
+              v-if="isMember"
+              type="button"
+              class="h-7 rounded border border-slate-200 px-2 text-xs text-slate-600 hover:bg-slate-50"
+              @click="openInvite"
+            >
+              邀请成员
+            </button>
             <input
               v-model="keyword"
               placeholder="搜索成员"
@@ -610,5 +723,108 @@ onBeforeUnmount(() => {
         </div>
       </section>
     </main>
+
+    <!-- 邀请成员面板 -->
+    <div
+      v-if="showInvite"
+      class="absolute inset-0 z-20 flex flex-col rounded-lg bg-white ring-1 ring-slate-200"
+    >
+      <header class="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-2.5">
+        <h2 class="text-sm font-semibold text-slate-800">邀请成员入群</h2>
+        <div class="flex items-center gap-3">
+          <span class="text-xs text-slate-400">已选 {{ inviteSelected.length }} 人</span>
+          <button
+            type="button"
+            class="text-xs text-slate-400 hover:text-slate-700"
+            @click="closeInvite"
+          >
+            关闭
+          </button>
+        </div>
+      </header>
+
+      <main class="min-h-0 flex-1 overflow-y-auto p-4">
+        <p v-if="inviteError" class="mb-3 text-xs text-red-500">{{ inviteError }}</p>
+
+        <label class="mb-3 block">
+          <span class="mb-1 block text-xs font-medium text-slate-500">邀请留言（可选）</span>
+          <input
+            v-model="inviteReason"
+            maxlength="120"
+            placeholder="想和大家说点什么"
+            class="h-9 w-full rounded-lg border border-slate-200 px-3 text-sm outline-none focus:border-blue-400"
+          />
+        </label>
+
+        <div class="mb-2 flex items-center justify-between">
+          <h3 class="text-xs font-medium text-slate-500">
+            选择好友（{{ inviteableFriends.length }}）
+          </h3>
+          <input
+            v-model="inviteKeyword"
+            placeholder="搜索好友"
+            class="h-7 w-40 rounded border border-slate-200 px-2 text-xs outline-none focus:border-blue-400"
+          />
+        </div>
+
+        <EmptyState
+          v-if="contacts.friendsLoading && !contacts.friends.length"
+          title="读取中…"
+          desc="正在加载好友列表"
+        />
+        <EmptyState
+          v-else-if="!contacts.friends.length"
+          title="暂无好友"
+          desc="先添加好友后才能邀请入群"
+        />
+        <EmptyState v-else-if="!inviteableFriends.length" title="无可邀请好友" desc="好友均已在群内" />
+        <ul
+          v-else
+          class="divide-y divide-slate-100 overflow-hidden rounded-lg bg-white ring-1 ring-slate-200"
+        >
+          <li
+            v-for="friend in inviteableFriends"
+            :key="friend.userId"
+            class="flex cursor-pointer items-center gap-3 px-3 py-2.5 hover:bg-slate-50"
+            @click="toggleInvite(friend.userId)"
+          >
+            <input
+              type="checkbox"
+              class="h-4 w-4 shrink-0 accent-blue-600"
+              :checked="isInviteSelected(friend.userId)"
+              @click.stop
+              @change="toggleInvite(friend.userId)"
+            />
+            <Avatar
+              size="sm"
+              :src="profiles.avatarOf(friend.userId) || friend.avatarUrl"
+              :name="friendName(friend)"
+            />
+            <div class="min-w-0 flex-1">
+              <p class="truncate text-sm text-slate-800">{{ friendName(friend) }}</p>
+              <p class="truncate text-xs text-slate-400">{{ friend.userId }}</p>
+            </div>
+          </li>
+        </ul>
+      </main>
+
+      <footer class="flex items-center justify-end gap-2 border-t border-slate-200 px-4 py-2.5">
+        <button
+          type="button"
+          class="rounded border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-100"
+          @click="closeInvite"
+        >
+          取消
+        </button>
+        <button
+          type="button"
+          class="rounded bg-blue-600 px-4 py-1.5 text-xs text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+          :disabled="!inviteSelected.length || groups.inviting"
+          @click="submitInvite"
+        >
+          {{ groups.inviting ? '邀请中…' : `邀请（${inviteSelected.length}）` }}
+        </button>
+      </footer>
+    </div>
   </div>
 </template>

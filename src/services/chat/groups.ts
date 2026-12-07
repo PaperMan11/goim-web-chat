@@ -6,6 +6,7 @@ import {
   createGroup as bizCreateGroup,
   getGroup as bizGetGroup,
   handleGroupApplication as bizHandleGroupApplication,
+  inviteGroupMembers as bizInviteGroupMembers,
   joinGroup as bizJoinGroup,
   leaveGroup as bizLeaveGroup,
   listGroupApplications as bizListGroupApplications,
@@ -14,6 +15,7 @@ import {
   updateGroup as bizUpdateGroup,
   type GroupApplicationListView,
   type GroupCreateRequest,
+  type GroupInviteRequest,
   type GroupMemberListView,
   type GroupMemberView,
   type GroupUpdateRequest,
@@ -70,7 +72,8 @@ function adaptGroupView(g: GroupInfo): GroupView {
     businessCategory: 0,
     deptId: null,
     businessNote: undefined,
-    joinApproval: Boolean(g.needVerification && g.needVerification > 0),
+    // needVerification: 0 申请需验证邀请直接入 / 1 全部需验证 / 2 直接加入无需验证
+    joinApproval: (g.needVerification ?? 0) !== 2,
   };
 }
 
@@ -197,4 +200,18 @@ export async function handleGroupApplication(
   handleMsg = '',
 ): Promise<void> {
   await bizHandleGroupApplication(groupID, userID, { approve, handleMsg: handleMsg.trim() });
+}
+
+// 邀请好友入群：走 biz（goim InviteUserToGroup）。
+// 免邀请验证的群被邀请人直接入群，需验证的群会生成入群申请由群主/管理员处理。
+export async function inviteGroupMembers(
+  groupID: string,
+  invitedUserIDs: string[],
+  reason = '',
+): Promise<void> {
+  const req: GroupInviteRequest = {
+    invitedUserIDs,
+    reason: reason.trim() || undefined,
+  };
+  await bizInviteGroupMembers(groupID, req);
 }
