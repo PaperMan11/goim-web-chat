@@ -18,8 +18,10 @@ const props = withDefaults(
     avatar?: string;
     // 未建立关系时禁用气泡的变更操作（撤回 / 删除 / 失败重试）
     blocked?: boolean;
+    // 引用体里的被引用消息是否已撤回：为 true 时引用预览固定显示「已撤回」
+    quotedRevoked?: boolean;
   }>(),
-  { isGroup: false, nickname: '', avatar: '', blocked: false },
+  { isGroup: false, nickname: '', avatar: '', blocked: false, quotedRevoked: false },
 );
 
 const emit = defineEmits<{
@@ -314,7 +316,7 @@ const imageStyle = computed(() => {
             {{ quoteSender }}
           </div>
           <div class="truncate text-[11px] opacity-80">
-            {{ quoted.text || '[空消息]' }}
+            {{ quotedRevoked || quoted.revoked ? '[已撤回]' : quoted.text || '[空消息]' }}
           </div>
         </div>
         {{ plainText }}

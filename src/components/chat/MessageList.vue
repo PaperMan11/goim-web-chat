@@ -12,6 +12,7 @@ import { useContactsStore } from '@/stores/contacts';
 import { useGroupsStore } from '@/stores/groups';
 import { useProfilesStore } from '@/stores/profiles';
 import { errorMessage } from '@/utils/error';
+import { isQuoteMessage, isRevokedMessage, quotePreview } from '@/utils/message';
 import EmptyState from '@/components/common/EmptyState.vue';
 import MessageBubble from './MessageBubble.vue';
 
@@ -85,6 +86,18 @@ function isMine(msg: MsgData): boolean {
 function nicknameOf(msg: MsgData): string {
   if (isMine(msg)) return '';
   return profiles.nicknameOf(msg.sendID, msg.senderNickname);
+}
+
+// 引用体里的被引用消息是否已撤回：服务端改写过的直接看引用体类型，
+// 否则按 seq 回查当前窗口内那条消息的实时状态（撤回通知只更新消息本体，不改引用体）
+function isQuotedRevoked(msg: MsgData): boolean {
+  if (!isQuoteMessage(msg)) return false;
+  const preview = quotePreview(msg);
+  if (!preview) return false;
+  if (preview.revoked) return true;
+  if (!preview.seq) return false;
+  const target = chat.activeMessages.find((m) => m.seq === preview.seq);
+  return Boolean(target && isRevokedMessage(target));
 }
 
 // 头像：自己的用登录资料，他人的走资料缓存（MessageList 渲染前已批量 ensureProfiles）
@@ -279,6 +292,7 @@ const showNoMore = computed(
         :is-group="chat.activeConversation?.conversationType === SessionType.Group"
         :nickname="nicknameOf(msg)"
         :avatar="avatarOf(msg)"
+        :quoted-revoked="isQuotedRevoked(msg)"
         :blocked="blocked"
         @retry="onRetry"
         @revoke="onRevoke"

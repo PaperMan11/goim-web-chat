@@ -36,6 +36,10 @@ export interface QuotePreview {
   senderNickname?: string;
   text: string;
   elmType?: number;
+  // 被引用消息的 seq（引用撤回态判定时回查本地消息）
+  seq?: number;
+  // 引用体自身已标记为撤回（服务端改写 / 被引用消息已撤回）
+  revoked?: boolean;
 }
 
 export function quotePreview(msg?: MessageLike): QuotePreview | null {
@@ -43,17 +47,26 @@ export function quotePreview(msg?: MessageLike): QuotePreview | null {
   const parsed = parseQuoteContent(msg?.content);
   const q = parsed?.quoteMessage;
   if (!q) return null;
+  // 被引用消息已撤回：服务端会改写引用体 contentType（111/2101），此时摘要固定为「已撤回」，
+  // 不能再显示发送时写入的原文 q.text
+  const revoked =
+    q.contentType === ContentType.Revoke ||
+    q.contentType === ContentType.MsgRevokeNotification;
   // 优先用 quoteMessage.text（构造时填入的摘要），回退到 content 原始 messageText
-  const text = q.text ?? (() => {
-    // 回退解析原始消息 content
-    if (!q.content) return '';
-    const dummy: MessageLike = { contentType: q.elmType, content: q.content };
-    return messageText(dummy);
-  })();
+  const text = revoked
+    ? '[已撤回]'
+    : q.text ?? (() => {
+      // 回退解析原始消息 content
+      if (!q.content) return '';
+      const dummy: MessageLike = { contentType: q.elmType, content: q.content };
+      return messageText(dummy);
+    })();
   return {
     senderNickname: q.senderNickname,
     text,
-    elmType: q.elmType ?? q.contentType,
+    elmType: revoked ? ContentType.Revoke : q.elmType ?? q.contentType,
+    seq: q.seq,
+    revoked,
   };
 }
 
