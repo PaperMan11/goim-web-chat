@@ -116,6 +116,9 @@ function bindIMEvents(): void {
           if (!msg.conversationID) continue;
           // 自己发的消息不计未读（SDK core 层已排除 self-sent，但前端这里同步过滤更安全）
           if (msg.sendID === auth.userId) continue;
+          // 服务端用 options.unreadCount=false 标记"不计入未读"（撤回、已读回执、
+          // 正在输入、会话变更类通知等），内存自增必须与 SDK 本地推导保持同一口径
+          if (msg.options?.unreadCount === false) continue;
           // 仅"正在查看且页面可见"才自动已读；tab 不可见时 active 会话也正常计未读
           if (msg.conversationID === activeID && chat.isPageVisible) {
             activeHasMsg = true;
