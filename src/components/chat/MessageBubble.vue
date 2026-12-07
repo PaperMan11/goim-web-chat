@@ -7,7 +7,7 @@ import Avatar from '@/components/common/Avatar.vue';
 import { parseFileContent, parseImageContent } from '@/utils/messageContent';
 import { withinRevokeWindow } from '@/services/chat/revoke';
 import { formatBytes } from '@/utils/file';
-import { messageKind, messageText, noticeText } from '@/utils/message';
+import { messageKind, messageText, noticeText, quotePreview, isQuoteMessage } from '@/utils/message';
 
 const props = withDefaults(
   defineProps<{
@@ -27,6 +27,7 @@ const emit = defineEmits<{
   revoke: [msg: MsgData];
   delete: [msg: MsgData];
   profile: [userID: string];
+  quote: [msg: MsgData];
 }>();
 
 const statusText = computed(() => {
@@ -60,8 +61,18 @@ const canDelete = computed(
   () => !isRevoked.value && props.msg.status === MsgStatus.SendSuccess,
 );
 const hasActions = computed(
-  () => !props.blocked && (canRevoke.value || canDelete.value),
+  () =>
+    !props.blocked && (canRevoke.value || canDelete.value || (!isRevoked.value && props.msg.status === MsgStatus.SendSuccess)),
 );
+
+// 引用消息（contentType=114）：被引用消息的预览信息
+const isQuote = computed(() => isQuoteMessage(props.msg));
+const quoted = computed(() => quotePreview(props.msg));
+const quoteSender = computed(() => {
+  if (!quoted.value) return '';
+  if (quoted.value.senderNickname) return quoted.value.senderNickname;
+  return props.mine ? '对方' : '我';
+});
 
 const isPicture = computed(() => kind.value === 'picture');
 const isFile = computed(() => kind.value === 'file');
@@ -275,7 +286,7 @@ const imageStyle = computed(() => {
         </div>
       </div>
 
-      <!-- 文本 / 占位消息：overflow-wrap:anywhere 才能压缩 min-content，
+      <!-- 文本 / 引用 / 占位消息：overflow-wrap:anywhere 才能压缩 min-content，
            否则超长无空格串（如粘贴的 JSON）会把气泡顶出 max-width 限制 -->
       <div
         v-else
@@ -285,12 +296,33 @@ const imageStyle = computed(() => {
         "
         @click="onBodyClick"
       >
+        <!-- 引用消息预览：左侧竖条 + 发送者 + 摘要文本 -->
+        <div
+          v-if="isQuote && quoted"
+          class="mb-1.5 rounded-md px-2 py-1 text-[12px] leading-tight"
+          :class="mine ? 'bg-blue-500/40 text-blue-50' : 'bg-slate-100 text-slate-600'"
+        >
+          <div class="mb-0.5 truncate font-medium">
+            {{ quoteSender }}
+          </div>
+          <div class="truncate text-[11px] opacity-80">
+            {{ quoted.text || '[空消息]' }}
+          </div>
+        </div>
         {{ plainText }}
       </div>
 
-      <!-- 状态行：发送状态 + 悬停显示的操作（撤回 / 删除） -->
+      <!-- 状态行：发送状态 + 悬停显示的操作（引用 / 撤回 / 删除） -->
       <div v-if="statusText || hasActions" class="mt-0.5 flex items-center gap-2 px-1">
         <span v-if="statusText" class="text-[11px] text-slate-400">{{ statusText }}</span>
+        <button
+          v-if="!props.blocked && !isRevoked && props.msg.status === MsgStatus.SendSuccess"
+          type="button"
+          class="hidden text-[11px] text-slate-400 hover:text-blue-500 group-hover:inline"
+          @click.stop="emit('quote', msg)"
+        >
+          引用
+        </button>
         <button
           v-if="canRevoke"
           type="button"

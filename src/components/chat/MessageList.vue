@@ -284,6 +284,7 @@ const showNoMore = computed(
         @revoke="onRevoke"
         @delete="onDelete"
         @profile="openProfile"
+        @quote="chat.setReplyingQuote"
       />
     </div>
 

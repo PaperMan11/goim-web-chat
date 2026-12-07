@@ -25,6 +25,37 @@ type MessageLike = Pick<MsgData, 'contentType' | 'content'>;
 // 单条文本消息上限：对齐微信的 2000 字（服务端暂无长度校验，由客户端与输入框共同把关）
 export const MAX_TEXT_MESSAGE_LENGTH = 2000;
 
+// 判断是否为引用消息（contentType=114 Quote）
+export function isQuoteMessage(msg?: MessageLike): boolean {
+  return msg?.contentType === ContentType.Quote;
+}
+
+// 提取引用消息的被引用信息（发送者昵称 + 摘要文本 + 原始 contentType），用于气泡内预览
+export interface QuotePreview {
+  senderNickname?: string;
+  text: string;
+  elmType?: number;
+}
+
+export function quotePreview(msg?: MessageLike): QuotePreview | null {
+  if (!isQuoteMessage(msg)) return null;
+  const parsed = parseQuoteContent(msg?.content);
+  const q = parsed?.quoteMessage;
+  if (!q) return null;
+  // 优先用 quoteMessage.text（构造时填入的摘要），回退到 content 原始 messageText
+  const text = q.text ?? (() => {
+    // 回退解析原始消息 content
+    if (!q.content) return '';
+    const dummy: MessageLike = { contentType: q.elmType, content: q.content };
+    return messageText(dummy);
+  })();
+  return {
+    senderNickname: q.senderNickname,
+    text,
+    elmType: q.elmType ?? q.contentType,
+  };
+}
+
 // ———— 消息呈现形态判定：统一收敛，组件只消费结果 ————
 
 export type MessageKind = 'revoke' | 'notice' | 'picture' | 'file' | 'text';

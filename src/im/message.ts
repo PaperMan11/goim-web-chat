@@ -1,6 +1,7 @@
 // 消息能力封装：发送、乐观消息构造、本地/服务端历史、已读与撤回。
 
 import {
+  buildQuoteContent,
   buildTextContent,
   ContentType,
   MsgFrom,
@@ -213,6 +214,55 @@ export function buildFileMessage(
     sendTime: now,
     status: MsgStatus.Sending,
   };
+  applyTarget(msg, target);
+  return msg;
+}
+
+// 构造引用消息（content 为 buildQuoteContent 的 JSON，ContentType.Quote=114）
+// quotedText 是被引用消息的展示摘要（text/[图片]/[文件] 等），用于接收方预览。
+export function buildQuoteMessage(
+  target: SendTarget,
+  replyText: string,
+  quoted: MsgData,
+  quotedText: string,
+  opts: { clientMsgID?: string } = {},
+): MsgData {
+  const instance = requireIM();
+  const now = Date.now();
+  const msg: MsgData = {
+    clientMsgID: opts.clientMsgID ?? newClientMsgID(),
+    sendID: instance.requireUserID(),
+    senderPlatformID: instance.platformID,
+    msgFrom: MsgFrom.User,
+    contentType: ContentType.Quote,
+    content: buildQuoteContent(replyText, {
+      clientMsgID: quoted.clientMsgID,
+      seq: quoted.seq,
+      contentType: quoted.contentType,
+      content: quoted.content,
+      sendID: quoted.sendID,
+      sendTime: quoted.sendTime ?? quoted.createTime,
+      senderNickname: quoted.senderNickname,
+    }),
+    options: { ...MsgOptionPreset.Normal },
+    createTime: now,
+    sendTime: now,
+    status: MsgStatus.Sending,
+  };
+  // elmType/text 放 content 里用于展示，但 QuoteMessage 类型本身没有这俩字段，
+  // 只有 SDK content.ts 的 QuoteMessage 扩展接口有。不过 SDK buildQuoteContent
+  // 不写它们，需要手动写进去。
+  try {
+    const parsed = JSON.parse(msg.content ?? '{}') as Record<string, unknown>;
+    const qm = (parsed.quoteMessage ?? {}) as Record<string, unknown>;
+    qm.elmType = quoted.contentType;
+    qm.text = quotedText;
+    parsed.quoteMessage = qm;
+    msg.content = JSON.stringify(parsed);
+  } catch {
+    /* ignore — SDK content 一定是合法 JSON */
+  }
+  applySenderProfile(msg);
   applyTarget(msg, target);
   return msg;
 }

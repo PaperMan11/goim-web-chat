@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
-import { sendAttachment, sendTextMessage, type AttachmentProgress } from '@/services/chat/send';
+import { sendAttachment, sendQuoteMessage, sendTextMessage, type AttachmentProgress } from '@/services/chat/send';
 import { useChatStore } from '@/stores/chat';
+import { useProfilesStore } from '@/stores/profiles';
 import { errorMessage } from '@/utils/error';
-import { MAX_TEXT_MESSAGE_LENGTH } from '@/utils/message';
+import { MAX_TEXT_MESSAGE_LENGTH, messageText } from '@/utils/message';
 import { ATTACHMENT_ACCEPT } from '@/utils/file';
 import { EMOJI_GROUPS, loadRecentEmojis, saveRecentEmoji } from '@/utils/emoji';
 
 const chat = useChatStore();
+const profiles = useProfilesStore();
 // 无发送权限（非好友 / 非群成员 / 已拉黑）时禁用整个输入区
 const props = defineProps<{ blocked?: boolean }>();
 const sending = ref(false);
@@ -72,6 +74,25 @@ const progressPercent = computed(() => {
   return Math.round((uploadProgress.value.bytes / uploadProgress.value.total) * 100);
 });
 
+// 引用预览：显示被引用消息的发送者昵称 + 摘要
+const quote = computed(() => chat.replyingQuote);
+const quoteSenderName = computed(() => {
+  const msg = quote.value;
+  if (!msg) return '';
+  if (msg.senderNickname) return msg.senderNickname;
+  return profiles.nicknameOf(msg.sendID);
+});
+const quoteDigest = computed(() => {
+  const msg = quote.value;
+  if (!msg) return '';
+  const text = messageText(msg);
+  return text.length > 40 ? `${text.slice(0, 40)}…` : text;
+});
+
+function clearQuote(): void {
+  chat.setReplyingQuote(null);
+}
+
 async function submit(): Promise<void> {
   const conv = chat.activeConversation;
   const content = draft.value.trim();
@@ -82,8 +103,14 @@ async function submit(): Promise<void> {
   chat.setDraft('');
   showPlus.value = false;
   showEmoji.value = false;
+  const quoted = chat.replyingQuote;
   try {
-    await sendTextMessage(conv, content);
+    if (quoted) {
+      await sendQuoteMessage(conv, content, quoted);
+      chat.setReplyingQuote(null);
+    } else {
+      await sendTextMessage(conv, content);
+    }
   } catch (err) {
     error.value = errorMessage(err);
     chat.setDraft(content);
@@ -387,8 +414,26 @@ onBeforeUnmount(() => {
         </button>
       </div>
 
-      <!-- textarea：随内容增高（最多 6 行），超出内部滚动；接近上限显示字数 -->
+      <!-- textarea + 引用预览（引用在输入框上方，点击 × 可清除引用） -->
       <div class="min-w-0 flex-1">
+        <!-- 引用回复预览 chip -->
+        <div
+          v-if="quote"
+          class="mb-1 flex items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-xs text-slate-600"
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0 text-blue-500"><path d="M3 21c3 0 7-1 7-8V5c0-1.25-.756-2.017-2-2H4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2 1 0 1 0 1 1v1c0 1-1 2-2 2s-1 .008-1 1.031V21z"/><path d="M15 21c3 0 7-1 7-8V5c0-1.25-.757-2.017-2-2h-4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2h.75c0 2.25.25 4-2.75 4v3z"/></svg>
+          <span class="shrink-0 font-medium text-slate-700">{{ quoteSenderName }}</span>
+          <span class="min-w-0 flex-1 truncate opacity-80">{{ quoteDigest }}</span>
+          <button
+            type="button"
+            class="shrink-0 rounded px-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700"
+            title="取消引用"
+            @click="clearQuote"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+
         <textarea
           ref="textareaRef"
           v-model="draft"

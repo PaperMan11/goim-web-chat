@@ -57,6 +57,8 @@ export const useChatStore = defineStore('chat', () => {
   // 上滑加载历史的状态：per-conversation，防重复触发，且记录到底标记
   const historyLoading = ref<Record<string, boolean>>({});
   const noMoreHistory = ref<Record<string, boolean>>({});
+  // 输入框引用回复状态：Composer 发送引用消息时读取；切换会话 / 发送成功后清空
+  const replyingQuote = ref<MsgData | null>(null);
 
   // 仅从 conversationID 推导最小 Conversation（用于会话还没进本地列表的首聊/调试场景）
   function deriveConversationFromID(conversationID: string): Conversation | undefined {
@@ -284,6 +286,7 @@ export const useChatStore = defineStore('chat', () => {
 
   async function openConversation(conversationID: string): Promise<void> {
     activeConversationID.value = conversationID;
+    replyingQuote.value = null;
     // 仅"已缓存且非空"才直接复用：空数组（例如曾整体删除）也要重新加载，
     // 否则会永久卡在空列表。SDK 未就绪时读到空也不会写入缓存，下次调用会重试。
     if ((messagesByConversation.value[conversationID]?.length ?? 0) > 0) return;
@@ -295,6 +298,10 @@ export const useChatStore = defineStore('chat', () => {
     // 换会话时重置历史状态，新会话从头翻
     delete noMoreHistory.value[conversationID];
     delete historyLoading.value[conversationID];
+  }
+
+  function setReplyingQuote(msg: MsgData | null): void {
+    replyingQuote.value = msg;
   }
 
   // 重读当前会话的本地最新窗口并按 clientMsgID 合并进内存：
@@ -446,6 +453,8 @@ export const useChatStore = defineStore('chat', () => {
     requestScrollToLatest,
     markActiveRead,
     setDraft,
+    replyingQuote,
+    setReplyingQuote,
     reset,
   };
 });

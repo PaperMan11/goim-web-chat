@@ -7,7 +7,7 @@ import {
   type MsgData,
 } from '@goim/web-sdk';
 
-import { buildFileMessage, buildImageMessage, buildTextMessage, parseFileContent, parseImageContent, sendMessage } from '@/im/message';
+import { buildFileMessage, buildImageMessage, buildQuoteMessage, buildTextMessage, parseFileContent, parseImageContent, sendMessage } from '@/im/message';
 import { uploadAttachment, type UploadResult } from '@/services/chat/upload';
 import { useAuthStore } from '@/stores/auth';
 import { useChatStore } from '@/stores/chat';
@@ -50,6 +50,45 @@ export async function sendTextMessage(conv: Conversation, text: string): Promise
   // 乐观消息与上线消息同一份 MsgData：buildTextMessage 内已填发送者昵称/头像，
   // 接收方收到后可热更新资料缓存
   const msg = buildTextMessage(target, text, { clientMsgID });
+  msg.conversationID = conversationID;
+
+  chat.upsertMessages([msg]);
+
+  try {
+    const resp = await sendMessage(msg);
+    chat.upsertMessages([
+      {
+        clientMsgID,
+        serverMsgID: resp.serverMsgID,
+        sendTime: resp.sendTime,
+        status: MsgStatus.SendSuccess,
+        conversationID,
+      },
+    ]);
+  } catch (err) {
+    chat.upsertMessages([{ clientMsgID, status: MsgStatus.SendFailed, conversationID }]);
+    throw err;
+  }
+}
+
+// 引用消息发送：contentType=Quote(114)，content 含回复 text + quoted 消息摘要
+export async function sendQuoteMessage(
+  conv: Conversation,
+  text: string,
+  quoted: MsgData,
+): Promise<void> {
+  if (text.length > MAX_TEXT_MESSAGE_LENGTH) {
+    throw new Error(`单条消息最多 ${MAX_TEXT_MESSAGE_LENGTH} 字`);
+  }
+  const chat = useChatStore();
+  const conversationID = conv.conversationID;
+  const target = targetOfConversation(conv);
+  if (!conversationID || !target) throw new Error('会话缺少发送目标');
+
+  const clientMsgID = newClientMsgID();
+  // 被引用消息的展示摘要（text / [图片] / [文件] …），用于 QuoteMessage.text
+  const quotedDigest = messageText(quoted);
+  const msg = buildQuoteMessage(target, text, quoted, quotedDigest, { clientMsgID });
   msg.conversationID = conversationID;
 
   chat.upsertMessages([msg]);
