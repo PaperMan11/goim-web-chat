@@ -38,6 +38,12 @@ export function sendMessage(msg: MsgData): Promise<SendMsgResp> {
   return requireIM().messages.send(msg);
 }
 
+// 发送正在输入信号（contentType=113）：由 services/chat/typing 节流调用。
+// 协议上不落库/不计未读/不更新会话，仅在线异步下发；断线或未就绪时抛错由调用方静默
+export async function sendTyping(target: SendTarget): Promise<void> {
+  await requireIM().messages.sendTyping(target);
+}
+
 // 本地缓存历史：走 Local.ListMsgs，取最新 limit 条（seq 降序，需先等待 EventSyncFinish）
 export async function loadLocalMessages(
   conversationID: string,

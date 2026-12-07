@@ -1,7 +1,9 @@
 // SDK 事件到业务事件的映射：UI/store 只订阅业务事件，不直接解析 SDK 载荷。
 
 import {
+  ContentType,
   EventType,
+  SessionType,
   SyncState,
   TransportStatus,
   type GoimEvent,
@@ -21,6 +23,7 @@ export type IMBusinessEvent =
   | { type: 'sync'; state: SyncStateValue; error?: unknown }
   | { type: 'message'; messages: MsgData[] }
   | { type: 'message-sent'; resp: SendMsgResp }
+  | { type: 'typing'; conversationID: string; sendID: string }
   | { type: 'message-revoked'; payload: unknown }
   | { type: 'message-deleted'; payload: unknown }
   | { type: 'read'; payload: unknown }
@@ -79,9 +82,26 @@ export function translateEvent(
       return [{ type: 'sync', state: SyncState.Failed, error: event.payload }];
     case EventType.NewMsg: {
       const messages = extractMessages(event.payload);
-      return messages.length
-        ? [{ type: 'message', messages }]
-        : [{ type: 'raw', event }];
+      if (!messages.length) return [{ type: 'raw', event }];
+      // 113 Typing 不进消息列表：单聊转为 typing 业务事件驱动"对方正在输入"，
+      // 群聊直接丢弃（产品上群聊不展示成员级正在输入）
+      const normal: MsgData[] = [];
+      const typingEvents: IMBusinessEvent[] = [];
+      for (const msg of messages) {
+        if (msg.contentType === ContentType.Typing) {
+          if (msg.sessionType === SessionType.C2C && msg.conversationID && msg.sendID) {
+            typingEvents.push({
+              type: 'typing',
+              conversationID: msg.conversationID,
+              sendID: msg.sendID,
+            });
+          }
+          continue;
+        }
+        normal.push(msg);
+      }
+      if (normal.length) typingEvents.push({ type: 'message', messages: normal });
+      return typingEvents;
     }
     case EventType.MsgSent:
       return [{ type: 'message-sent', resp: event.payload as SendMsgResp }];

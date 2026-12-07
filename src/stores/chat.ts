@@ -59,6 +59,11 @@ export const useChatStore = defineStore('chat', () => {
   const noMoreHistory = ref<Record<string, boolean>>({});
   // 输入框引用回复状态：Composer 发送引用消息时读取；切换会话 / 发送成功后清空
   const replyingQuote = ref<MsgData | null>(null);
+  // 正在输入状态：conversationID → userID → 过期时间戳（毫秒）。仅单聊有值。
+  // 协议（113 Typing）没有"停止输入"信号，靠 6s 超时自动清除；
+  // 收到该用户真实消息时由 loginFlow 调 clearTyping 立即清除。
+  const typingByConversation = ref<Record<string, Record<string, number>>>({});
+  const typingTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
   // 仅从 conversationID 推导最小 Conversation（用于会话还没进本地列表的首聊/调试场景）
   function deriveConversationFromID(conversationID: string): Conversation | undefined {
@@ -146,6 +151,10 @@ export const useChatStore = defineStore('chat', () => {
       (conv) => conv.conversationID !== conversationID,
     );
     delete messagesByConversation.value[conversationID];
+    // 该会话的"正在输入"状态与到期定时器一并清理
+    for (const userID of Object.keys(typingByConversation.value[conversationID] ?? {})) {
+      clearTyping(conversationID, userID);
+    }
   }
 
   // 群会话状态：读 SDK Conversation.groupStatus（0 在群 / 1 已退群或被移出 / 2 群已解散）。
@@ -265,6 +274,56 @@ export const useChatStore = defineStore('chat', () => {
     if (!conversationID) return;
     unread.value[conversationID] = (unread.value[conversationID] ?? 0) + delta;
   }
+
+  // —— 正在输入状态（仅单聊；群聊信号已在事件层丢弃）——
+
+  // 展示超时需大于发送节流周期（services/chat/typing 为 3s），避免"闪一下就消失"
+  const TYPING_EXPIRE_MS = 6_000;
+
+  function setTyping(conversationID: string, userID: string): void {
+    if (!conversationID || !userID) return;
+    typingByConversation.value = {
+      ...typingByConversation.value,
+      [conversationID]: {
+        ...(typingByConversation.value[conversationID] ?? {}),
+        [userID]: Date.now() + TYPING_EXPIRE_MS,
+      },
+    };
+    const key = `${conversationID}|${userID}`;
+    const prev = typingTimers.get(key);
+    if (prev) clearTimeout(prev);
+    typingTimers.set(
+      key,
+      setTimeout(() => clearTyping(conversationID, userID), TYPING_EXPIRE_MS + 100),
+    );
+  }
+
+  function clearTyping(conversationID: string, userID: string): void {
+    const entry = typingByConversation.value[conversationID];
+    if (!entry || entry[userID] === undefined) return;
+    const key = `${conversationID}|${userID}`;
+    const timer = typingTimers.get(key);
+    if (timer) {
+      clearTimeout(timer);
+      typingTimers.delete(key);
+    }
+    const next = { ...entry };
+    delete next[userID];
+    const convMap = { ...typingByConversation.value };
+    if (Object.keys(next).length) convMap[conversationID] = next;
+    else delete convMap[conversationID];
+    typingByConversation.value = convMap;
+  }
+
+  function typingUsersOf(conversationID: string): string[] {
+    const entry = typingByConversation.value[conversationID];
+    if (!entry) return [];
+    const now = Date.now();
+    return Object.keys(entry).filter((id) => entry[id] > now);
+  }
+
+  // 当前会话正在输入的用户列表（单聊至多 1 人）
+  const activeTypingUsers = computed(() => typingUsersOf(activeConversationID.value));
 
   // SDK 本地未读：不发网络请求，缓存不完整时结果为下界
   async function refreshUnreadFor(conversationID: string): Promise<void> {
@@ -412,6 +471,9 @@ export const useChatStore = defineStore('chat', () => {
     lastMarkedReadSeq.value = {};
     historyLoading.value = {};
     noMoreHistory.value = {};
+    for (const timer of typingTimers.values()) clearTimeout(timer);
+    typingTimers.clear();
+    typingByConversation.value = {};
   }
 
   // 浏览器 tab 可见性监听：hidden 期间新消息正常计未读（loginFlow 判断），
@@ -446,6 +508,10 @@ export const useChatStore = defineStore('chat', () => {
     refreshUnread,
     refreshUnreadFor,
     bumpUnread,
+    setTyping,
+    clearTyping,
+    typingUsersOf,
+    activeTypingUsers,
     openConversation,
     refreshActiveConversation,
     loadMoreHistory,

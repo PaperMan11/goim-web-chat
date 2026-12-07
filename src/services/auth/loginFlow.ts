@@ -114,6 +114,10 @@ function bindIMEvents(): void {
         let activeHasMsg = false;
         for (const msg of event.messages) {
           if (!msg.conversationID) continue;
+          // 收到对方真实消息：其"正在输入"立即失效（比 6s 超时更精准）
+          if (msg.sendID && msg.sendID !== auth.userId) {
+            chat.clearTyping(msg.conversationID, msg.sendID);
+          }
           // 自己发的消息不计未读（SDK core 层已排除 self-sent，但前端这里同步过滤更安全）
           if (msg.sendID === auth.userId) continue;
           // 协议约定 options.unreadCount=true 表示"不计入未读"（撤回、已读回执、
@@ -153,6 +157,14 @@ function bindIMEvents(): void {
               break;
             }
           }
+        }
+        break;
+      }
+      case 'typing': {
+        // 单聊"对方正在输入"（群聊信号已在事件层丢弃）。
+        // senderSync=false，自己的其他端收不到，能收到即对方本人。
+        if (event.sendID !== auth.userId) {
+          chat.setTyping(event.conversationID, event.sendID);
         }
         break;
       }

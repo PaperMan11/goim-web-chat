@@ -9,6 +9,7 @@ import { useGroupsStore } from '@/stores/groups';
 import { useProfilesStore } from '@/stores/profiles';
 import Avatar from '@/components/common/Avatar.vue';
 import EmptyState from '@/components/common/EmptyState.vue';
+import TypingDots from './TypingDots.vue';
 import { messagePreview } from '@/utils/message';
 
 const chat = useChatStore();
@@ -29,6 +30,7 @@ interface ConversationItem {
   draft: string;
   unread: number;
   isPinned: boolean;
+  typing: boolean;
 }
 
 const items = computed<ConversationItem[]>(() =>
@@ -52,6 +54,7 @@ const items = computed<ConversationItem[]>(() =>
           ? groups.groupFaceOf(conv.groupID) || conv.msgInfo?.groupFaceURL || ''
           : profiles.avatarOf(peerID),
         preview: previewOf(conv),
+        typing: chat.typingUsersOf(conv.conversationID as string).length > 0,
         draft: chat.drafts[conv.conversationID as string]?.trim() ?? '',
         unread: chat.unread[conv.conversationID as string] ?? 0,
         isPinned: Boolean(conv.isPinned),
@@ -141,7 +144,11 @@ watch(
           </div>
           <div class="flex items-center justify-between gap-2">
             <div class="flex min-w-0 items-center gap-1 text-xs">
-              <template v-if="item.draft && item.conversationID !== activeID">
+              <template v-if="item.typing">
+                <span class="truncate text-green-500">对方正在输入</span>
+                <TypingDots class="shrink-0" />
+              </template>
+              <template v-else-if="item.draft && item.conversationID !== activeID">
                 <span class="shrink-0 font-medium text-red-500">[草稿]</span>
                 <span class="truncate text-slate-400">{{ item.draft }}</span>
               </template>
@@ -159,3 +166,4 @@ watch(
     </ul>
   </div>
 </template>
+

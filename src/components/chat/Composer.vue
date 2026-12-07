@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
 import { sendAttachment, sendQuoteMessage, sendTextMessage, type AttachmentProgress } from '@/services/chat/send';
+import { cancelTyping, notifyTyping } from '@/services/chat/typing';
 import { useChatStore } from '@/stores/chat';
 import { useProfilesStore } from '@/stores/profiles';
 import { errorMessage } from '@/utils/error';
@@ -58,6 +59,28 @@ function autoResize(): void {
 watch(draft, () => {
   void nextTick(autoResize);
 });
+
+// 切换会话：取消上一个会话的待发 typing 信号
+// （草稿恢复走程序赋值，不触发 textarea @input，天然不会误发）
+watch(
+  () => chat.activeConversationID,
+  (_id, oldID) => {
+    if (oldID) cancelTyping(oldID);
+  },
+);
+
+// 用户键入（textarea @input）才视为正在输入：服务内防抖停顿 1s + 3s 节流
+function onDraftInput(): void {
+  const conv = chat.activeConversation;
+  const conversationID = chat.activeConversationID;
+  if (props.blocked || !conversationID) return;
+  // 清空输入框：取消待发信号（已发出的靠接收方 6s 超时消失）
+  if (!draft.value.trim() || !conv) {
+    cancelTyping(conversationID);
+    return;
+  }
+  notifyTyping(conv);
+}
 onMounted(autoResize);
 
 const canSend = computed(
@@ -98,6 +121,8 @@ async function submit(): Promise<void> {
   const content = draft.value.trim();
   if (props.blocked || !conv || !content || sending.value) return;
 
+  // 发送消息即视为停止输入：取消停顿窗口内未发出的 typing 信号
+  cancelTyping(chat.activeConversationID);
   sending.value = true;
   error.value = '';
   chat.setDraft('');
@@ -160,6 +185,10 @@ function selectEmoji(emoji: string): void {
   }
   // 记录到最近使用
   recentEmojis.value = saveRecentEmoji(emoji);
+  // 插入表情也是正在输入：程序赋值不触发 textarea @input，这里显式通知
+  if (draft.value.trim() && !props.blocked && chat.activeConversation) {
+    notifyTyping(chat.activeConversation);
+  }
 }
 
 function openImagePicker(): void {
@@ -442,6 +471,7 @@ onBeforeUnmount(() => {
           :disabled="blocked"
           :placeholder="blocked ? '无法发送消息' : '输入消息'"
           class="block min-h-[34px] w-full resize-none rounded-lg bg-slate-100 px-3 py-1.5 text-sm leading-5 outline-none focus:bg-white focus:ring-1 focus:ring-green-400 disabled:cursor-not-allowed disabled:opacity-60"
+          @input="onDraftInput"
           @keydown="onKeydown"
         />
         <div

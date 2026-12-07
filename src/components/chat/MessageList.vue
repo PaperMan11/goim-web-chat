@@ -15,6 +15,7 @@ import { errorMessage } from '@/utils/error';
 import { isQuoteMessage, isRevokedMessage, quotePreview } from '@/utils/message';
 import EmptyState from '@/components/common/EmptyState.vue';
 import MessageBubble from './MessageBubble.vue';
+import TypingDots from './TypingDots.vue';
 
 // blocked：未建立关系（非好友 / 非群成员 / 已拉黑）时禁用消息的变更操作
 const props = defineProps<{ blocked?: boolean }>();
@@ -242,6 +243,13 @@ const showHistoryLoading = computed(
 const showNoMore = computed(
   () => chat.noMoreHistory[chat.activeConversationID] && chat.activeMessages.length > 0,
 );
+
+// 正在输入指示：仅单聊展示（群聊不展示成员级 typing）
+const typingLabel = computed(() => {
+  const conv = chat.activeConversation;
+  if (!conv || conv.conversationType !== SessionType.C2C) return '';
+  return chat.activeTypingUsers.length ? '对方正在输入' : '';
+});
 </script>
 
 <template>
@@ -259,6 +267,13 @@ const showNoMore = computed(
         <span class="flex-shrink-0 text-xs text-slate-400">›</span>
       </button>
       <span v-else class="text-sm font-semibold text-slate-700">{{ conversationTitle }}</span>
+      <div
+        v-if="typingLabel"
+        class="mt-0.5 flex items-center gap-1.5 text-xs text-green-500"
+      >
+        <span>{{ typingLabel }}</span>
+        <TypingDots />
+      </div>
     </div>
 
     <div
@@ -307,3 +322,4 @@ const showNoMore = computed(
     </p>
   </div>
 </template>
+
