@@ -33,6 +33,13 @@ export type IMBusinessEvent =
   | { type: 'friend-info-changed'; payload: unknown }
   | { type: 'black-relation'; payload: unknown }
   | { type: 'groups-changed' }
+  | {
+      type: 'group-member-muted';
+      groupID: string;
+      mutedUserID: string;
+      // 禁言截止时间戳（毫秒）；解除禁言时为 undefined
+      muteEndTime?: number;
+    }
   | { type: 'conversation-deleted'; payload: unknown }
   | { type: 'session-expired'; reason: string }
   | { type: 'token-refreshed' }
@@ -124,7 +131,34 @@ export function translateEvent(
     case EventType.GroupMemberSetToOrdinary:
     case EventType.GroupInfoSetAnnouncement:
     case EventType.GroupInfoSetName:
-      return [{ type: 'groups-changed' }];
+    // 群禁言 / 成员禁言：通知到达后刷新群投影与成员状态
+    case EventType.GroupMuted:
+    case EventType.GroupCancelMuted:
+    case EventType.GroupMemberMuted:
+    case EventType.GroupMemberCancelMuted: {
+      const events: IMBusinessEvent[] = [{ type: 'groups-changed' }];
+      // 成员禁言/解禁通知携带被禁言人完整信息，单独派发业务事件，
+      // 让 store 能在不重读成员列表的前提下即时更新当前用户的禁言状态。
+      if (
+        event.type === EventType.GroupMemberMuted ||
+        event.type === EventType.GroupMemberCancelMuted
+      ) {
+        const tips = event.payload as
+          | { group?: { groupID?: string }; mutedUser?: { userID?: string; muteEndTime?: number } }
+          | undefined;
+        const groupID = tips?.group?.groupID ?? '';
+        const mutedUserID = tips?.mutedUser?.userID ?? '';
+        if (groupID && mutedUserID) {
+          events.push({
+            type: 'group-member-muted',
+            groupID,
+            mutedUserID,
+            muteEndTime: tips?.mutedUser?.muteEndTime,
+          });
+        }
+      }
+      return events;
+    }
     case EventType.ConversationDelete:
       return [{ type: 'conversation-deleted', payload: event.payload }];
     case EventType.ForceLogout:

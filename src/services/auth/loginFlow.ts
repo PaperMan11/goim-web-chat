@@ -214,6 +214,13 @@ function bindIMEvents(): void {
         void groups.refreshJoinedGroups();
         void chat.refreshActiveConversation();
         break;
+      case 'group-member-muted': {
+        // 成员禁言/解禁通知：若被禁言人是当前用户，更新禁言状态以驱动发送权限。
+        if (event.mutedUserID === auth.userId) {
+          groups.setMyMuteEndTime(event.groupID, event.muteEndTime);
+        }
+        break;
+      }
       case 'conversation-deleted': {
         const tip = event.payload as ClearConversationTips | undefined;
         for (const conversationID of tip?.conversationIDs ?? []) {

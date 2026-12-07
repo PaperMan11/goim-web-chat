@@ -116,6 +116,66 @@ async function toggleAdmin(member: { userId: string; roleLevel: number }): Promi
   }
 }
 
+// ———— 禁言 ————
+// 能否禁言该成员：群主可禁除群主外的所有人；管理员只能禁普通成员
+function canMuteMember(member: { userId: string; roleLevel: number }): boolean {
+  if (member.userId === auth.userId) return false;
+  if (member.roleLevel >= 100) return false;
+  if (isOwner.value) return true;
+  // 管理员：仅可禁言普通成员
+  return myRole.value >= 60 && member.roleLevel < 60;
+}
+
+const MUTE_DURATION_OPTIONS = [
+  { label: '10 分钟', seconds: 600 },
+  { label: '1 小时', seconds: 3600 },
+  { label: '1 天', seconds: 86400 },
+  { label: '7 天', seconds: 604800 },
+];
+const defaultMuteSeconds = MUTE_DURATION_OPTIONS[0].seconds;
+
+async function muteMember(
+  member: { userId: string; muteEndTime?: string },
+  seconds: number,
+): Promise<void> {
+  try {
+    await groups.muteMember(groupID.value, member.userId, seconds);
+  } catch {
+    // 错误由 store 写入 memberError
+  }
+}
+
+// 成员是否仍在禁言中
+function isMemberMuted(member: { muteEndTime?: string }): boolean {
+  if (!member.muteEndTime) return false;
+  return new Date(member.muteEndTime).getTime() > Date.now();
+}
+
+function muteEndTimeLabel(member: { muteEndTime?: string }): string {
+  if (!member.muteEndTime) return '';
+  const t = new Date(member.muteEndTime).getTime();
+  const diff = t - Date.now();
+  if (diff <= 0) return '';
+  const hours = Math.floor(diff / 3600000);
+  const mins = Math.floor((diff % 3600000) / 60000);
+  if (hours > 0) return `禁言中（剩 ${hours}小时${mins}分）`;
+  return `禁言中（剩 ${mins}分）`;
+}
+
+// 全员禁言：仅群主可操作
+async function toggleGroupMute(): Promise<void> {
+  if (!isOwner.value || groups.mutingGroup) return;
+  try {
+    if (groups.isGroupMuted) {
+      await groups.cancelMuteGroup(groupID.value);
+    } else {
+      await groups.muteGroup(groupID.value);
+    }
+  } catch {
+    // 错误由 store 写入 detailError
+  }
+}
+
 // ———— 邀请成员入群（群成员可见）————
 const showInvite = ref(false);
 const inviteKeyword = ref('');
@@ -363,6 +423,42 @@ onBeforeUnmount(() => {
             </span>
           </p>
         </div>
+      </section>
+
+      <!-- 全员禁言状态 / 开关（仅群主可操作） -->
+      <section
+        v-if="groups.detail && isMember"
+        class="mb-4 flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2.5"
+      >
+        <div class="flex items-center gap-2">
+          <span
+            class="rounded px-1.5 py-0.5 text-[11px]"
+            :class="
+              groups.isGroupMuted
+                ? 'bg-red-50 text-red-600'
+                : 'bg-slate-100 text-slate-500'
+            "
+          >
+            {{ groups.isGroupMuted ? '全员禁言中' : '全员可发言' }}
+          </span>
+          <span class="text-xs text-slate-400">
+            {{ groups.isGroupMuted ? '当前所有成员无法发送消息' : '当前成员均可正常发言' }}
+          </span>
+        </div>
+        <button
+          v-if="isOwner"
+          type="button"
+          class="rounded border px-2.5 py-1 text-xs disabled:cursor-not-allowed disabled:opacity-50"
+          :class="
+            groups.isGroupMuted
+              ? 'border-red-200 bg-white text-red-600 hover:bg-red-50'
+              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+          "
+          :disabled="groups.mutingGroup"
+          @click="toggleGroupMute"
+        >
+          {{ groups.mutingGroup ? '处理中…' : groups.isGroupMuted ? '解除禁言' : '全员禁言' }}
+        </button>
       </section>
 
       <!-- 编辑表单 -->
@@ -634,6 +730,12 @@ onBeforeUnmount(() => {
               >
                 {{ roleLabel(member.roleLevel) }}
               </span>
+              <span
+                v-if="isMemberMuted(member)"
+                class="rounded bg-red-50 px-1.5 py-0.5 text-[11px] text-red-600"
+              >
+                {{ muteEndTimeLabel(member) }}
+              </span>
               <button
                 v-if="isOwner && member.userId !== auth.userId && member.roleLevel < 100"
                 type="button"
@@ -643,6 +745,27 @@ onBeforeUnmount(() => {
               >
                 {{ member.roleLevel >= 60 ? '取消管理员' : '设为管理员' }}
               </button>
+              <template v-if="canMuteMember(member)">
+                <select
+                  v-if="!isMemberMuted(member)"
+                  class="h-6 rounded border border-slate-200 px-1 text-[11px] outline-none"
+                  :value="defaultMuteSeconds"
+                  @change="(e) => muteMember(member, Number((e.target as HTMLSelectElement).value))"
+                >
+                  <option v-for="opt in MUTE_DURATION_OPTIONS" :key="opt.seconds" :value="opt.seconds">
+                    禁言 {{ opt.label }}
+                  </option>
+                </select>
+                <button
+                  v-else
+                  type="button"
+                  class="rounded border border-red-200 bg-white px-2 py-0.5 text-[11px] text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                  :disabled="groups.mutingMemberID === member.userId"
+                  @click="muteMember(member, 0)"
+                >
+                  解除禁言
+                </button>
+              </template>
             </div>
           </li>
         </ul>

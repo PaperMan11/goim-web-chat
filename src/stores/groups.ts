@@ -1,12 +1,14 @@
 // 群域 store：已加入群的本地投影，用于判定是否为群成员（能否发送群消息）。
 
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
-import { buildGroupConversationID, ConversationGroupStatus } from '@goim/web-sdk';
+import { buildGroupConversationID, ConversationGroupStatus, GroupStatus } from '@goim/web-sdk';
 
 import { useChatStore } from '@/stores/chat';
 
 import {
+  cancelMuteGroup as cancelMuteGroupRequest,
+  cancelMuteGroupMember as cancelMuteGroupMemberRequest,
   createGroup as createGroupRequest,
   getGroupDetail,
   handleGroupApplication as handleGroupApplicationRequest,
@@ -14,6 +16,8 @@ import {
   listGroupApplications,
   listGroupMemberPage,
   listLocalGroups,
+  muteGroup as muteGroupRequest,
+  muteGroupMember as muteGroupMemberRequest,
   quitGroup,
   requestJoinGroup,
   setGroupMemberAdmin,
@@ -79,6 +83,9 @@ export const useGroupsStore = defineStore('groups', () => {
   const leaving = ref(false);
   // 正在邀请成员入群
   const inviting = ref(false);
+  // 当前用户在各群的禁言截止时间（毫秒），由成员禁言通知驱动更新。
+  // 用于发送权限判断，避免为每个群重读成员列表。
+  const myMuteEndTimeByGroup = ref<Record<string, number>>({});
 
   let loadSeq = 0;
   let detailSeq = 0;
@@ -159,6 +166,7 @@ export const useGroupsStore = defineStore('groups', () => {
             groupName: view.groupName ?? input.groupName.trim(),
             faceURL: view.faceURL ?? '',
             memberCount: view.memberCount ?? input.memberUserIDs.length + 1,
+            status: 0,
           },
         };
       }
@@ -297,7 +305,104 @@ export const useGroupsStore = defineStore('groups', () => {
     }
   }
 
-  // 入群申请分页：page=1 覆盖，后续页追加（仅群主/管理员可见）
+  // ———— 禁言：接口成功后先乐观改写内存状态（通知可能尚未到达），再由 SDK 事件校准 ————
+  const mutingGroup = ref(false);
+
+  // 直接改写群详情与本地群投影的 status，确保 isGroupMuted / 发送权限即时生效
+  function setGroupStatusInMemory(groupID: string, status: number): void {
+    if (detail.value && detail.value.groupId === groupID) {
+      detail.value = { ...detail.value, status };
+    }
+    const profile = groupProfiles.value[groupID];
+    if (profile) {
+      groupProfiles.value = {
+        ...groupProfiles.value,
+        [groupID]: { ...profile, status },
+      };
+    }
+  }
+
+  // 更新当前用户在指定群的禁言截止时间（毫秒）；endTime 为空表示解禁。
+  function setMyMuteEndTime(groupID: string, endTime: number | undefined): void {
+    const next = { ...myMuteEndTimeByGroup.value };
+    if (endTime === undefined || endTime <= 0) {
+      delete next[groupID];
+    } else {
+      next[groupID] = endTime;
+    }
+    myMuteEndTimeByGroup.value = next;
+  }
+
+  // 全员禁言：成功后乐观置 status=MutedAll；后续 GroupMuted 通知会经
+  // groups-changed 刷新本地投影，无需立即重读（通知未到时本地仍是旧值，会覆盖乐观值）。
+  async function muteGroup(groupID: string): Promise<void> {
+    if (!groupID || mutingGroup.value) return;
+    mutingGroup.value = true;
+    detailError.value = '';
+    try {
+      await muteGroupRequest(groupID);
+      setGroupStatusInMemory(groupID, GroupStatus.MutedAll);
+    } catch (err) {
+      detailError.value = errorMessage(err);
+      throw err;
+    } finally {
+      mutingGroup.value = false;
+    }
+  }
+
+  async function cancelMuteGroup(groupID: string): Promise<void> {
+    if (!groupID || mutingGroup.value) return;
+    mutingGroup.value = true;
+    detailError.value = '';
+    try {
+      await cancelMuteGroupRequest(groupID);
+      setGroupStatusInMemory(groupID, GroupStatus.Normal);
+    } catch (err) {
+      detailError.value = errorMessage(err);
+      throw err;
+    } finally {
+      mutingGroup.value = false;
+    }
+  }
+
+  // 禁言 / 解除禁言单个成员；seconds 为禁言时长（秒），0 表示解除。
+  // 成功后乐观更新成员 muteEndTime；通知到达后由 groups-changed 驱动重读成员列表。
+  const mutingMemberID = ref('');
+  async function muteMember(
+    groupID: string,
+    userID: string,
+    mutedSeconds: number,
+  ): Promise<void> {
+    if (!groupID || !userID || mutingMemberID.value) return;
+    mutingMemberID.value = userID;
+    memberError.value = '';
+    try {
+      if (mutedSeconds > 0) {
+        await muteGroupMemberRequest(groupID, userID, mutedSeconds);
+      } else {
+        await cancelMuteGroupMemberRequest(groupID, userID);
+      }
+      const muteEndTime =
+        mutedSeconds > 0
+          ? new Date(Date.now() + mutedSeconds * 1000).toISOString()
+          : undefined;
+      members.value = members.value.map((m) =>
+        m.userId === userID ? { ...m, muteEndTime } : m,
+      );
+    } catch (err) {
+      memberError.value = errorMessage(err);
+      throw err;
+    } finally {
+      mutingMemberID.value = '';
+    }
+  }
+
+  // 群是否全员禁言：依据群详情 status === GroupStatus.MutedAll（SDK 侧值为 3）
+  const isGroupMuted = computed(
+    () => (detail.value?.status ?? GroupStatus.Normal) === GroupStatus.MutedAll,
+  );
+
+
   async function loadGroupApplications(groupID: string, page = 1): Promise<void> {
     const seq = ++applicationSeq;
     applicationLoading.value = true;
@@ -408,6 +513,9 @@ export const useGroupsStore = defineStore('groups', () => {
     roleUpdatingID.value = '';
     leaving.value = false;
     inviting.value = false;
+    mutingGroup.value = false;
+    mutingMemberID.value = '';
+    myMuteEndTimeByGroup.value = {};
   }
 
   return {
@@ -434,6 +542,11 @@ export const useGroupsStore = defineStore('groups', () => {
     applicationHandlingID,
     leaving,
     inviting,
+    mutingGroup,
+    mutingMemberID,
+    isGroupMuted,
+    myMuteEndTimeByGroup,
+    setMyMuteEndTime,
     isJoinedGroup,
     refreshJoinedGroups,
     joinGroup,
@@ -445,6 +558,9 @@ export const useGroupsStore = defineStore('groups', () => {
     updateGroupInfo,
     setMemberAdmin,
     inviteMembers,
+    muteGroup,
+    cancelMuteGroup,
+    muteMember,
     leaveGroup,
     clearGroupDetail,
     groupConversationIDFor,

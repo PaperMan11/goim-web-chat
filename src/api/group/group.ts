@@ -58,6 +58,10 @@ export interface GroupApplicationHandleRequest {
   handleMsg?: string;
 }
 
+export interface GroupMuteMemberRequest {
+  mutedSeconds: number;
+}
+
 // ---- 响应体 ----
 
 export interface GroupView {
@@ -75,6 +79,8 @@ export interface GroupView {
   deptId?: number | null;
   businessNote?: string;
   joinApproval: boolean;
+  // 群状态：0 正常 / 3 全员禁言（SDK 本地投影才有，biz 查询可能缺失）
+  status?: number;
 }
 
 export interface GroupListView {
@@ -208,4 +214,32 @@ export function handleGroupApplication(
     method: 'POST',
     data: req,
   });
+}
+
+// 全员禁言 / 解除
+export function muteGroup(groupID: string): Promise<void> {
+  return request<void>(`${BASE}/${groupID}/mute`, { method: 'POST' });
+}
+
+export function cancelMuteGroup(groupID: string): Promise<void> {
+  return request<void>(`${BASE}/${groupID}/mute`, { method: 'DELETE' });
+}
+
+// 成员禁言 / 解除
+export function muteGroupMember(
+  groupID: string,
+  userID: string,
+  req: GroupMuteMemberRequest,
+): Promise<void> {
+  return request<void>(
+    `${BASE}/${groupID}/members/${encodeURIComponent(userID)}/mute`,
+    { method: 'POST', data: req },
+  );
+}
+
+export function cancelMuteGroupMember(groupID: string, userID: string): Promise<void> {
+  return request<void>(
+    `${BASE}/${groupID}/members/${encodeURIComponent(userID)}/mute`,
+    { method: 'DELETE' },
+  );
 }

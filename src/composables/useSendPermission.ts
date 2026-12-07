@@ -1,8 +1,8 @@
-// 当前会话的发送权限计算：未好友 / 非群成员 / 已拉黑 不允许发送。
+// 当前会话的发送权限计算：未好友 / 非群成员 / 已拉黑 / 群被全员禁言 不允许发送。
 // 视图层用它决定是否禁用输入框、是否展示关系提示横幅。
 
 import { computed } from 'vue';
-import { SessionType } from '@goim/web-sdk';
+import { GroupStatus, SessionType } from '@goim/web-sdk';
 
 import { useAuthStore } from '@/stores/auth';
 import { useChatStore } from '@/stores/chat';
@@ -13,7 +13,9 @@ export type SendPermission =
   | { allowed: true }
   | { allowed: false; kind: 'not-friend'; peerId: string; applied: boolean }
   | { allowed: false; kind: 'not-group-member'; groupId: string }
-  | { allowed: false; kind: 'blacked'; peerId: string };
+  | { allowed: false; kind: 'blacked'; peerId: string }
+  | { allowed: false; kind: 'group-muted'; groupId: string }
+  | { allowed: false; kind: 'member-muted'; groupId: string };
 
 export function useSendPermission() {
   const chat = useChatStore();
@@ -31,9 +33,20 @@ export function useSendPermission() {
     if (isGroup) {
       const groupId = conv.groupID ?? '';
       if (!groupId) return { allowed: true };
-      return groups.isJoinedGroup(groupId)
-        ? { allowed: true }
-        : { allowed: false, kind: 'not-group-member', groupId };
+      if (!groups.isJoinedGroup(groupId)) {
+        return { allowed: false, kind: 'not-group-member', groupId };
+      }
+      // 全员禁言：群主也不能发言（与服务端一致）
+      const groupStatus = groups.groupProfiles[groupId]?.status ?? GroupStatus.Normal;
+      if (groupStatus === GroupStatus.MutedAll) {
+        return { allowed: false, kind: 'group-muted', groupId };
+      }
+      // 当前用户被单人禁言：依据 myMuteEndTimeByGroup 中的禁言截止时间判断
+      const myMuteEndTime = groups.myMuteEndTimeByGroup[groupId];
+      if (myMuteEndTime && myMuteEndTime > Date.now()) {
+        return { allowed: false, kind: 'member-muted', groupId };
+      }
+      return { allowed: true };
     }
 
     // C2C：peer 为对方 userID

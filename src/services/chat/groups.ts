@@ -3,6 +3,8 @@
 import type { GroupInfo, GroupMemberFullInfo } from '@goim/web-sdk';
 import {
   addGroupAdmins,
+  cancelMuteGroup as bizCancelMuteGroup,
+  cancelMuteGroupMember as bizCancelMuteGroupMember,
   createGroup as bizCreateGroup,
   getGroup as bizGetGroup,
   handleGroupApplication as bizHandleGroupApplication,
@@ -11,6 +13,8 @@ import {
   leaveGroup as bizLeaveGroup,
   listGroupApplications as bizListGroupApplications,
   listGroupMembers as bizListGroupMembers,
+  muteGroup as bizMuteGroup,
+  muteGroupMember as bizMuteGroupMember,
   removeGroupAdmins,
   updateGroup as bizUpdateGroup,
   type GroupApplicationListView,
@@ -31,6 +35,8 @@ export interface LocalGroupBrief {
   groupName: string;
   faceURL: string;
   memberCount: number;
+  // 群状态：0 正常 / 3 全员禁言
+  status: number;
 }
 
 // 本地缓存的群 = 当前用户已加入的群（SDK 只同步已加入群的本地投影）。
@@ -49,6 +55,7 @@ export async function listLocalGroups(): Promise<LocalGroupBrief[]> {
         groupName: group.groupName ?? '',
         faceURL: group.faceURL ?? '',
         memberCount: group.memberCount ?? 0,
+        status: group.status ?? 0,
       });
     }
     if (!page.hasMore || !items.length) break;
@@ -74,6 +81,8 @@ function adaptGroupView(g: GroupInfo): GroupView {
     businessNote: undefined,
     // needVerification: 0 申请需验证邀请直接入 / 1 全部需验证 / 2 直接加入无需验证
     joinApproval: (g.needVerification ?? 0) !== 2,
+    // status: 0 正常 / 3 全员禁言
+    status: g.status,
   };
 }
 
@@ -214,4 +223,28 @@ export async function inviteGroupMembers(
     reason: reason.trim() || undefined,
   };
   await bizInviteGroupMembers(groupID, req);
+}
+
+// ———— 禁言：走 biz（goim MuteGroup / MuteGroupMember），服务端推送通知驱动本地投影刷新 ————
+
+// 全员禁言 / 解除全员禁言。
+export function muteGroup(groupID: string): Promise<void> {
+  return bizMuteGroup(groupID);
+}
+
+export function cancelMuteGroup(groupID: string): Promise<void> {
+  return bizCancelMuteGroup(groupID);
+}
+
+// 禁言群成员（seconds 为禁言时长秒数）/ 解除禁言。
+export async function muteGroupMember(
+  groupID: string,
+  userID: string,
+  mutedSeconds: number,
+): Promise<void> {
+  await bizMuteGroupMember(groupID, userID, { mutedSeconds });
+}
+
+export function cancelMuteGroupMember(groupID: string, userID: string): Promise<void> {
+  return bizCancelMuteGroupMember(groupID, userID);
 }

@@ -31,6 +31,16 @@ const blacked = computed(() =>
     ? permission.value
     : null,
 );
+const groupMuted = computed(() =>
+  !permission.value.allowed && permission.value.kind === 'group-muted'
+    ? permission.value
+    : null,
+);
+const memberMuted = computed(() =>
+  !permission.value.allowed && permission.value.kind === 'member-muted'
+    ? permission.value
+    : null,
+);
 
 async function applyFriend(): Promise<void> {
   const p = notFriend.value;
@@ -125,6 +135,20 @@ async function joinGroup(): Promise<void> {
     <div v-else-if="blacked" class="flex items-center gap-2">
       <span class="text-xs text-slate-500">
         你已将对方加入黑名单，无法发送消息
+      </span>
+    </div>
+
+    <!-- 群全员禁言 -->
+    <div v-else-if="groupMuted" class="flex items-center gap-2">
+      <span class="text-xs text-red-600">
+        该群已开启全员禁言，暂时无法发送消息
+      </span>
+    </div>
+
+    <!-- 当前用户被单人禁言 -->
+    <div v-else-if="memberMuted" class="flex items-center gap-2">
+      <span class="text-xs text-red-600">
+        你已被管理员禁言，暂时无法发送消息
       </span>
     </div>
 
