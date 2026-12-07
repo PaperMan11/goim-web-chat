@@ -16,6 +16,7 @@ import {
   type MemberKickedTips,
   type MemberQuitTips,
   type MsgData,
+  type RevokeContent,
 } from '@goim/web-sdk';
 
 import { parseFileContent } from './messageContent';
@@ -69,6 +70,30 @@ export function isRevokedMessage(
     msg.contentType === ContentType.MsgRevokeNotification ||
     msg.status === MsgStatus.HasDeleted
   );
+}
+
+// 撤回提示文案：群聊要区分"谁撤回"，单聊只用你/对方。
+// 服务端改写过的撤回消息 content 是 NotificationElem{detail: RevokeContent}，能拿到撤回者；
+// 实时撤回（2101 推送）只把本地 status 标为已撤回、content 仍是原文，此时回退到消息发送者。
+export interface RevokeHintOptions {
+  isGroup: boolean;
+  // 消息是否本人发送（不是撤回者，撤回者以 RevokeContent.revokerID 为准）
+  mine: boolean;
+  senderNickname?: string;
+}
+
+export function revokeHintText(
+  msg: MessageLike & Pick<MsgData, 'sendID'>,
+  opts: RevokeHintOptions,
+): string {
+  const revoked = parseNotificationMsg<RevokeContent>(msg);
+  const revokerID = revoked?.revokerID ?? '';
+  // 撤回者是本人：有 revokerID 时按 ID 比对（管理员代撤会与发送者不一致），否则按消息归属推断
+  const bySelf = revokerID ? opts.mine && revokerID === msg.sendID : opts.mine;
+  if (bySelf) return '你撤回了一条消息';
+  if (!opts.isGroup) return '对方撤回了一条消息';
+  const actor = revoked?.revokerNickname || opts.senderNickname || '';
+  return actor ? `${actor} 撤回了一条消息` : '有人撤回了一条消息';
 }
 
 // 关系变更系统提示（1204 已添加好友 / 1205 已删除好友 / 1207 加入黑名单 / 1208 移出黑名单）：

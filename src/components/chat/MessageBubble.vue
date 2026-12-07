@@ -7,7 +7,7 @@ import Avatar from '@/components/common/Avatar.vue';
 import { parseFileContent, parseImageContent } from '@/utils/messageContent';
 import { withinRevokeWindow } from '@/services/chat/revoke';
 import { formatBytes } from '@/utils/file';
-import { messageKind, messageText, noticeText, quotePreview, isQuoteMessage } from '@/utils/message';
+import { messageKind, messageText, noticeText, quotePreview, isQuoteMessage, revokeHintText } from '@/utils/message';
 
 const props = withDefaults(
   defineProps<{
@@ -45,6 +45,14 @@ const statusText = computed(() => {
 // 组件内不再各自判断 contentType，避免规则分散、维护遗漏。
 const kind = computed(() => messageKind(props.msg));
 const isRevoked = computed(() => kind.value === 'revoke');
+// 撤回提示：群聊显示撤回者昵称（管理员代撤显示管理员），单聊保持"你/对方"
+const revokedText = computed(() =>
+  revokeHintText(props.msg, {
+    isGroup: props.isGroup,
+    mine: props.mine,
+    senderNickname: props.nickname,
+  }),
+);
 const isNoticeMsg = computed(() => kind.value === 'notice');
 const notice = computed(() => noticeText(props.msg));
 // 只有本人已发送成功、且仍在 2 分钟窗口内的消息可以撤回（管理员代撤由服务端豁免）
@@ -186,7 +194,7 @@ const imageStyle = computed(() => {
   <!-- 已撤回：居中灰字提示，不再展示原气泡内容 -->
   <div v-if="isRevoked" class="flex justify-center py-1">
     <span class="text-[11px] text-slate-400">
-      {{ mine ? '你撤回了一条消息' : '对方撤回了一条消息' }}
+      {{ revokedText }}
     </span>
   </div>
 
