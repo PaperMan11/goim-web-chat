@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { MsgStatus, type MsgData } from '@goim/web-sdk';
+import { ContentType, isAtAll, MsgStatus, parseAtTextContent, type MsgData } from '@goim/web-sdk';
 
 import { resolveFileURL } from '@/services/file/media';
 import Avatar from '@/components/common/Avatar.vue';
 import MessageToolbar, { type ToolbarAction } from './MessageToolbar.vue';
-import { parseFileContent, parseImageContent } from '@/utils/messageContent';
+import { useProfilesStore } from '@/stores/profiles';
+import { parseFileContent, parseImageContent, atTextSegments } from '@/utils/messageContent';
 import { withinRevokeWindow } from '@/services/chat/revoke';
 import { formatBytes } from '@/utils/file';
 import { messageKind, messageText, noticeText, quotePreview, isQuoteMessage, revokeHintText } from '@/utils/message';
@@ -106,6 +107,28 @@ const quoteSender = computed(() => {
 const isPicture = computed(() => kind.value === 'picture');
 const isFile = computed(() => kind.value === 'file');
 const plainText = computed(() => messageText(props.msg));
+
+// —— AtText（106）：@提及 分段高亮 + @所有人 淡黄底 ——
+const profiles = useProfilesStore();
+const isAtText = computed(
+  () => kind.value === 'text' && props.msg.contentType === ContentType.AtText,
+);
+// 昵称解析走 profiles 缓存（消息 senderNickname 热更新）；查不到的段降级纯文本
+const atSegments = computed(() =>
+  isAtText.value
+    ? atTextSegments(props.msg.content, (userID) => profiles.nicknameOf(userID))
+    : [],
+);
+const isAtAllMsg = computed(
+  () => isAtText.value && isAtAll(parseAtTextContent(props.msg.content)?.atUsers),
+);
+// 文本气泡底色：@所有人 淡黄底提示，其余保持蓝/白
+const bubbleTextClass = computed(() => {
+  if (props.mine) return 'bg-blue-600 text-white';
+  return isAtAllMsg.value
+    ? 'bg-amber-50 text-slate-800 ring-1 ring-amber-200'
+    : 'bg-white text-slate-800 ring-1 ring-slate-200';
+});
 
 // ———— 懒加载 URL（Picture / File 都需要）——
 const mediaUrl = ref<string>();
@@ -324,14 +347,12 @@ const imageStyle = computed(() => {
           </div>
         </div>
 
-        <!-- 文本 / 引用 / 占位消息：overflow-wrap:anywhere 才能压缩 min-content，
+        <!-- 文本 / @ / 引用 / 占位消息：overflow-wrap:anywhere 才能压缩 min-content，
             否则超长无空格串（如粘贴的 JSON）会把气泡顶出 max-width 限制 -->
         <div
           v-else
           class="rounded-xl px-3 py-2 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]"
-          :class="
-            mine ? 'bg-blue-600 text-white' : 'bg-white text-slate-800 ring-1 ring-slate-200'
-          "
+          :class="bubbleTextClass"
           @click="onBodyClick"
         >
           <!-- 引用消息预览：左侧竖条 + 发送者 + 摘要文本 -->
@@ -347,7 +368,15 @@ const imageStyle = computed(() => {
               {{ quotedRevoked || quoted.revoked ? '[已撤回]' : quoted.text || '[空消息]' }}
             </div>
           </div>
-          {{ plainText }}
+          <!-- @消息：@提及 分段高亮（v-for 节点间无模板空白，不破坏 pre-wrap） -->
+          <template v-if="isAtText && atSegments.length">
+            <span
+              v-for="(seg, i) in atSegments"
+              :key="i"
+              :class="seg.highlight ? (mine ? 'text-sky-200 font-medium' : 'text-blue-500 font-medium') : ''"
+            >{{ seg.text }}</span>
+          </template>
+          <template v-else>{{ plainText }}</template>
         </div>
 
         <!-- 状态行：仅发送状态提示；引用 / 撤回 / 删除已移至悬浮功能箱 -->

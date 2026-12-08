@@ -1,16 +1,22 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { AtAllTag, type AtUser } from '@goim/web-sdk';
 
-import { sendAttachment, sendQuoteMessage, sendTextMessage, type AttachmentProgress } from '@/services/chat/send';
+import { sendAttachment, sendAtTextMessage, sendQuoteMessage, sendTextMessage, type AttachmentProgress } from '@/services/chat/send';
 import { cancelTyping, notifyTyping } from '@/services/chat/typing';
+import { useAuthStore } from '@/stores/auth';
 import { useChatStore } from '@/stores/chat';
+import { useGroupsStore } from '@/stores/groups';
 import { useProfilesStore } from '@/stores/profiles';
 import { errorMessage } from '@/utils/error';
 import { MAX_TEXT_MESSAGE_LENGTH, messageText } from '@/utils/message';
 import { ATTACHMENT_ACCEPT } from '@/utils/file';
 import { EMOJI_GROUPS, loadRecentEmojis, saveRecentEmoji } from '@/utils/emoji';
+import AtMemberPicker, { type AtMemberItem } from './AtMemberPicker.vue';
 
+const auth = useAuthStore();
 const chat = useChatStore();
+const groups = useGroupsStore();
 const profiles = useProfilesStore();
 // 无发送权限（非好友 / 非群成员 / 已拉黑）时禁用整个输入区
 const props = defineProps<{ blocked?: boolean }>();
@@ -60,12 +66,14 @@ watch(draft, () => {
   void nextTick(autoResize);
 });
 
-// 切换会话：取消上一个会话的待发 typing 信号
+// 切换会话：取消上一个会话的待发 typing 信号，重置 @ 状态
 // （草稿恢复走程序赋值，不触发 textarea @input，天然不会误发）
 watch(
   () => chat.activeConversationID,
   (_id, oldID) => {
     if (oldID) cancelTyping(oldID);
+    closeAtPanel();
+    atMembers.value.clear();
   },
 );
 
@@ -74,12 +82,15 @@ function onDraftInput(): void {
   const conv = chat.activeConversation;
   const conversationID = chat.activeConversationID;
   if (props.blocked || !conversationID) return;
-  // 清空输入框：取消待发信号（已发出的靠接收方 6s 超时消失）
+  // 清空输入框：取消待发信号、重置 @ 状态（已发出的靠接收方 6s 超时消失）
   if (!draft.value.trim() || !conv) {
     cancelTyping(conversationID);
+    if (!draft.value) atMembers.value.clear();
+    closeAtPanel();
     return;
   }
   notifyTyping(conv);
+  updateAtState();
 }
 onMounted(autoResize);
 
@@ -98,8 +109,7 @@ const progressPercent = computed(() => {
 });
 
 // 引用预览：显示被引用消息的发送者昵称 + 摘要
-const quote = computed(() => chat.replyingQuote);
-const quoteSenderName = computed(() => {
+const quote = computed(() => chat.replyingQuote);const quoteSenderName = computed(() => {
   const msg = quote.value;
   if (!msg) return '';
   if (msg.senderNickname) return msg.senderNickname;
@@ -116,6 +126,131 @@ function clearQuote(): void {
   chat.setReplyingQuote(null);
 }
 
+// —— @ 功能（仅群聊）：输入 @ 弹出成员浮层，插入 @昵称 时记录 userID；
+// 发送时按 draft 中仍存在的 @昵称 校验，删除文本即自动失效 ——
+const isGroupChat = computed(() => Boolean(chat.activeConversation?.groupID));
+const showAtPanel = ref(false);
+const atQuery = ref(''); // '@' 之后到光标的文本（成员过滤关键词）
+const atActiveIndex = ref(0);
+// 已 @ 的成员：userID → 昵称（含 AtAllTag）
+const atMembers = ref(new Map<string, string>());
+
+// 「所有人」固定首位 + store 成员分页结果；本人不可 @，昵称优先取公开资料缓存
+// （与群信息页成员列表同一口径），未命中时回落到成员自带的昵称
+const atItems = computed<AtMemberItem[]>(() => [
+  { userID: AtAllTag, nickname: '所有人' },
+  ...groups.members
+    .filter((m) => m.userId && m.userId !== auth.userId)
+    .map((m) => ({
+      userID: m.userId,
+      nickname: profiles.nicknameOf(m.userId, m.nickname) || m.userId,
+    })),
+]);
+
+// 成员列表变化时按需拉取公开资料，保证 @ 面板显示最新昵称
+watch(
+  () => groups.members.map((m) => m.userId).join(','),
+  async () => {
+    const ids = groups.members.map((m) => m.userId).filter(Boolean);
+    if (ids.length) await profiles.ensureProfiles(ids);
+  },
+);
+
+// 关键词防抖后按当前群拉成员（store 内 memberSeq 防竞态，page=1 覆盖）
+let atSearchTimer: ReturnType<typeof setTimeout> | null = null;
+watch([showAtPanel, atQuery], ([show, query]) => {
+  if (atSearchTimer) clearTimeout(atSearchTimer);
+  if (!show) return;
+  const groupID = chat.activeConversation?.groupID;
+  if (!groupID) return;
+  atSearchTimer = setTimeout(() => {
+    void groups.loadGroupMembers(groupID, 1, query);
+  }, 200);
+});
+
+function closeAtPanel(): void {
+  showAtPanel.value = false;
+  atQuery.value = '';
+  atActiveIndex.value = 0;
+}
+
+// 群聊下：光标前最近的 '@' 且其后到光标无空白 → 进入 @ 选择。
+// 用 textarea 当前值而非 draft（v-model 同步时序不可控）
+function updateAtState(): void {
+  if (!isGroupChat.value) return;
+  const ta = textareaRef.value;
+  if (!ta) {
+    closeAtPanel();
+    return;
+  }
+  const upto = ta.value.slice(0, ta.selectionStart);
+  const atIdx = upto.lastIndexOf('@');
+  const query = atIdx >= 0 ? upto.slice(atIdx + 1) : '';
+  if (atIdx < 0 || /\s/.test(query) || query.length > 20) {
+    if (showAtPanel.value) closeAtPanel();
+    return;
+  }
+  atQuery.value = query;
+  if (!showAtPanel.value) {
+    showAtPanel.value = true;
+    atActiveIndex.value = 0;
+  }
+}
+
+/**
+ * 从 @ 面板选中成员的处理：把用户正在键入的 `@关键词` 替换为完整的 `@昵称 `
+ * （末尾带空格，方便用户继续打字），同时把 userID→昵称 登记到 atMembers，
+ * 供发送时校验草稿里是否真的还存在这段 @ 文本（用户删掉即自动失效）。
+ *
+ * 边界情况：
+ * - textarea 引用丢失 / 光标前找不到 `@`：说明面板不该弹出，直接关闭返回
+ * - item.userID 为 AtAllTag 时，nickname 是「所有人」，下游协议会自动追加入
+ *
+ * 光标恢复在 nextTick 内执行——因为 draft 是响应式 ref，赋值后 textarea 内部
+ * 的 value 同步到 DOM 需要等一轮渲染，否则 setSelectionRange 会被接下来的
+ * 浏览器默认行为（如中文输入法 composing）覆盖。
+ */
+function selectAtMember(item: AtMemberItem): void {
+  const ta = textareaRef.value;
+  if (!ta) {
+    closeAtPanel();
+    return;
+  }
+  // 以光标位置为界，从前往后找最近的 `@`——支持用户在中间插入 @ 文本后再选中
+  const cursor = ta.selectionStart;
+  const before = ta.value.slice(0, cursor);
+  const atIdx = before.lastIndexOf('@');
+  if (atIdx < 0) {
+    closeAtPanel();
+    return;
+  }
+  const replacement = `@${item.nickname} `;
+  // 只替换光标之前的 @ 关键词，光标之后的文本（含已选中高亮部分）原样保留
+  draft.value = before.slice(0, atIdx) + replacement + ta.value.slice(ta.selectionEnd);
+  atMembers.value.set(item.userID, item.nickname);
+  closeAtPanel();
+  // 等 draft 变更回流到 DOM 后再定位光标，防止浏览器覆盖
+  nextTick(() => {
+    const pos = atIdx + replacement.length;
+    ta.focus();
+    ta.setSelectionRange(pos, pos);
+  });
+}
+
+// 发送前校验：draft 中仍存在的 @昵称 才进入 atUsers（用户删除文本自动失效）
+function activeAtUsers(): AtUser[] {
+  const users: AtUser[] = [];
+  for (const [userID, nickname] of atMembers.value) {
+    if (!draft.value.includes(`@${nickname}`)) continue;
+    users.push(
+      userID === AtAllTag
+        ? { atUserID: AtAllTag, subTop: AtAllTag }
+        : { atUserID: userID, subTop: userID },
+    );
+  }
+  return users;
+}
+
 async function submit(): Promise<void> {
   const conv = chat.activeConversation;
   const content = draft.value.trim();
@@ -123,6 +258,8 @@ async function submit(): Promise<void> {
 
   // 发送消息即视为停止输入：取消停顿窗口内未发出的 typing 信号
   cancelTyping(chat.activeConversationID);
+  // 发送前校验 @（依赖尚未清空的 draft，必须在 setDraft 之前）
+  const atUsers = isGroupChat.value ? activeAtUsers() : [];
   sending.value = true;
   error.value = '';
   chat.setDraft('');
@@ -133,9 +270,12 @@ async function submit(): Promise<void> {
     if (quoted) {
       await sendQuoteMessage(conv, content, quoted);
       chat.setReplyingQuote(null);
+    } else if (atUsers.length) {
+      await sendAtTextMessage(conv, content, atUsers);
     } else {
       await sendTextMessage(conv, content);
     }
+    atMembers.value.clear();
   } catch (err) {
     error.value = errorMessage(err);
     chat.setDraft(content);
@@ -145,6 +285,30 @@ async function submit(): Promise<void> {
 }
 
 function onKeydown(event: KeyboardEvent): void {
+  // @ 成员浮层导航：↑↓ 移动 / Enter 选择 / Esc 关闭（优先于发送）
+  if (showAtPanel.value && atItems.value.length) {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      atActiveIndex.value = Math.min(atActiveIndex.value + 1, atItems.value.length - 1);
+      return;
+    }
+    if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      atActiveIndex.value = Math.max(atActiveIndex.value - 1, 0);
+      return;
+    }
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      const item = atItems.value[atActiveIndex.value];
+      if (item) selectAtMember(item);
+      return;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      closeAtPanel();
+      return;
+    }
+  }
   if (event.key === 'Enter' && !event.shiftKey) {
     event.preventDefault();
     void submit();
@@ -443,8 +607,15 @@ onBeforeUnmount(() => {
         </button>
       </div>
 
-      <!-- textarea + 引用预览（引用在输入框上方，点击 × 可清除引用） -->
-      <div class="min-w-0 flex-1">
+      <!-- textarea + 引用预览 + @ 成员浮层（浮层在输入框上方，点击 × 可清除引用） -->
+      <div class="relative min-w-0 flex-1">
+        <!-- @ 成员浮层：输入 @ 后展示，键盘 ↑↓/Enter/Esc 或点击选择 -->
+        <AtMemberPicker
+          v-if="showAtPanel && isGroupChat && atItems.length"
+          :items="atItems"
+          :active-index="atActiveIndex"
+          @select="selectAtMember"
+        />
         <!-- 引用回复预览 chip -->
         <div
           v-if="quote"
@@ -472,6 +643,7 @@ onBeforeUnmount(() => {
           :placeholder="blocked ? '无法发送消息' : '输入消息'"
           class="block min-h-[34px] w-full resize-none rounded-lg bg-slate-100 px-3 py-1.5 text-sm leading-5 outline-none focus:bg-white focus:ring-1 focus:ring-green-400 disabled:cursor-not-allowed disabled:opacity-60"
           @input="onDraftInput"
+          @blur="closeAtPanel"
           @keydown="onKeydown"
         />
         <div

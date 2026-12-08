@@ -1,13 +1,18 @@
 // 消息能力封装：发送、乐观消息构造、本地/服务端历史、已读与撤回。
 
 import {
+  atUserIDs,
+  buildAtTextContent,
   buildQuoteContent,
   buildTextContent,
   ContentType,
+  isAtAll,
+  AtAllTag,
   MsgFrom,
   MsgOptionPreset,
   MsgStatus,
   SessionType,
+  type AtUser,
   type MsgData,
   type SendMsgResp,
   type SendTarget,
@@ -167,6 +172,36 @@ export function buildTextMessage(
     msgFrom: MsgFrom.User,
     contentType: ContentType.Text,
     content: buildTextContent(text),
+    options: { ...MsgOptionPreset.Normal },
+    createTime: now,
+    sendTime: now,
+    status: MsgStatus.Sending,
+  };
+  applySenderProfile(msg);
+  applyTarget(msg, target);
+  return msg;
+}
+
+// 构造 @消息（contentType=106 AtText）：content 为 {"text","atUsers"}，
+// 顶层 atUserIDList 与之同步（@所有人时末尾追加 AtAllTag，见 protocol-message.md §3.6）
+export function buildAtTextMessage(
+  target: SendTarget,
+  text: string,
+  atUsers: AtUser[],
+  opts: { clientMsgID?: string } = {},
+): MsgData {
+  const instance = requireIM();
+  const now = Date.now();
+  const msg: MsgData = {
+    clientMsgID: opts.clientMsgID ?? newClientMsgID(),
+    sendID: instance.requireUserID(),
+    senderPlatformID: instance.platformID,
+    msgFrom: MsgFrom.User,
+    contentType: ContentType.AtText,
+    content: buildAtTextContent(text, atUsers),
+    atUserIDList: isAtAll(atUsers)
+      ? [...atUserIDs(atUsers), AtAllTag]
+      : atUserIDs(atUsers),
     options: { ...MsgOptionPreset.Normal },
     createTime: now,
     sendTime: now,

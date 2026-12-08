@@ -1,13 +1,16 @@
 // 消息发送编排：构造乐观消息、调用 SDK、失败置为 Failed。
 
 import {
+  ContentType,
   MsgStatus,
+  parseAtTextContent,
   SessionType,
+  type AtUser,
   type Conversation,
   type MsgData,
 } from '@goim/web-sdk';
 
-import { buildFileMessage, buildImageMessage, buildQuoteMessage, buildTextMessage, parseFileContent, parseImageContent, sendMessage } from '@/im/message';
+import { buildAtTextMessage, buildFileMessage, buildImageMessage, buildQuoteMessage, buildTextMessage, parseFileContent, parseImageContent, sendMessage } from '@/im/message';
 import { uploadAttachment, type UploadResult } from '@/services/chat/upload';
 import { useAuthStore } from '@/stores/auth';
 import { useChatStore } from '@/stores/chat';
@@ -36,24 +39,11 @@ export function targetOfConversation(conv: Conversation): MessageTarget | undefi
   return conv.userID ? { sessionType: inferred, userID: conv.userID } : undefined;
 }
 
-export async function sendTextMessage(conv: Conversation, text: string): Promise<void> {
-  // 输入框已限制 maxlength，这里兜住其它入口（脚本、粘贴、草稿恢复）
-  if (text.length > MAX_TEXT_MESSAGE_LENGTH) {
-    throw new Error(`单条消息最多 ${MAX_TEXT_MESSAGE_LENGTH} 字`);
-  }
+// 乐观插入 → 发送 → 回包/失败 共用编排：构造好的 MsgData 已含 conversationID
+async function sendPrebuiltMessage(msg: MsgData): Promise<void> {
   const chat = useChatStore();
-  const conversationID = conv.conversationID;
-  const target = targetOfConversation(conv);
-  if (!conversationID || !target) throw new Error('会话缺少发送目标');
-
-  const clientMsgID = newClientMsgID();
-  // 乐观消息与上线消息同一份 MsgData：buildTextMessage 内已填发送者昵称/头像，
-  // 接收方收到后可热更新资料缓存
-  const msg = buildTextMessage(target, text, { clientMsgID });
-  msg.conversationID = conversationID;
-
+  const clientMsgID = msg.clientMsgID as string;
   chat.upsertMessages([msg]);
-
   try {
     const resp = await sendMessage(msg);
     chat.upsertMessages([
@@ -62,13 +52,49 @@ export async function sendTextMessage(conv: Conversation, text: string): Promise
         serverMsgID: resp.serverMsgID,
         sendTime: resp.sendTime,
         status: MsgStatus.SendSuccess,
-        conversationID,
+        conversationID: msg.conversationID,
       },
     ]);
   } catch (err) {
-    chat.upsertMessages([{ clientMsgID, status: MsgStatus.SendFailed, conversationID }]);
+    chat.upsertMessages([
+      { clientMsgID, status: MsgStatus.SendFailed, conversationID: msg.conversationID },
+    ]);
     throw err;
   }
+}
+
+export async function sendTextMessage(conv: Conversation, text: string): Promise<void> {
+  // 输入框已限制 maxlength，这里兜住其它入口（脚本、粘贴、草稿恢复）
+  if (text.length > MAX_TEXT_MESSAGE_LENGTH) {
+    throw new Error(`单条消息最多 ${MAX_TEXT_MESSAGE_LENGTH} 字`);
+  }
+  const conversationID = conv.conversationID;
+  const target = targetOfConversation(conv);
+  if (!conversationID || !target) throw new Error('会话缺少发送目标');
+
+  // 乐观消息与上线消息同一份 MsgData：buildTextMessage 内已填发送者昵称/头像，
+  // 接收方收到后可热更新资料缓存
+  const msg = buildTextMessage(target, text, { clientMsgID: newClientMsgID() });
+  msg.conversationID = conversationID;
+  await sendPrebuiltMessage(msg);
+}
+
+// @消息发送：contentType=AtText(106)，content 含 text + atUsers，顶层 atUserIDList
+export async function sendAtTextMessage(
+  conv: Conversation,
+  text: string,
+  atUsers: AtUser[],
+): Promise<void> {
+  if (text.length > MAX_TEXT_MESSAGE_LENGTH) {
+    throw new Error(`单条消息最多 ${MAX_TEXT_MESSAGE_LENGTH} 字`);
+  }
+  const conversationID = conv.conversationID;
+  const target = targetOfConversation(conv);
+  if (!conversationID || !target) throw new Error('会话缺少发送目标');
+
+  const msg = buildAtTextMessage(target, text, atUsers, { clientMsgID: newClientMsgID() });
+  msg.conversationID = conversationID;
+  await sendPrebuiltMessage(msg);
 }
 
 // 引用消息发送：contentType=Quote(114)，content 含回复 text + quoted 消息摘要
@@ -80,42 +106,32 @@ export async function sendQuoteMessage(
   if (text.length > MAX_TEXT_MESSAGE_LENGTH) {
     throw new Error(`单条消息最多 ${MAX_TEXT_MESSAGE_LENGTH} 字`);
   }
-  const chat = useChatStore();
   const conversationID = conv.conversationID;
   const target = targetOfConversation(conv);
   if (!conversationID || !target) throw new Error('会话缺少发送目标');
 
-  const clientMsgID = newClientMsgID();
   // 被引用消息的展示摘要（text / [图片] / [文件] …），用于 QuoteMessage.text
   const quotedDigest = messageText(quoted);
-  const msg = buildQuoteMessage(target, text, quoted, quotedDigest, { clientMsgID });
+  const msg = buildQuoteMessage(target, text, quoted, quotedDigest, {
+    clientMsgID: newClientMsgID(),
+  });
   msg.conversationID = conversationID;
-
-  chat.upsertMessages([msg]);
-
-  try {
-    const resp = await sendMessage(msg);
-    chat.upsertMessages([
-      {
-        clientMsgID,
-        serverMsgID: resp.serverMsgID,
-        sendTime: resp.sendTime,
-        status: MsgStatus.SendSuccess,
-        conversationID,
-      },
-    ]);
-  } catch (err) {
-    chat.upsertMessages([{ clientMsgID, status: MsgStatus.SendFailed, conversationID }]);
-    throw err;
-  }
+  await sendPrebuiltMessage(msg);
 }
 
-// 失败消息重试：复用原 clientMsgID，避免服务端重复入库
+// 失败消息重试：AtText 重发需保留 @ 信息（sendTextMessage 会丢 atUsers）
 export async function retryMessage(msg: MsgData): Promise<void> {
   const conv = useChatStore().conversations.find(
     (item) => item.conversationID === msg.conversationID,
   );
   if (!conv || !msg.content) throw new Error('会话已不存在，无法重试');
+  if (msg.contentType === ContentType.AtText) {
+    const atUsers = parseAtTextContent(msg.content)?.atUsers ?? [];
+    if (atUsers.length) {
+      await sendAtTextMessage(conv, messageText(msg), atUsers);
+      return;
+    }
+  }
   await sendTextMessage(conv, messageText(msg));
 }
 

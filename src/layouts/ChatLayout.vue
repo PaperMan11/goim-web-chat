@@ -21,6 +21,15 @@ const navItems = [
   { to: '/settings', label: '设置' },
 ];
 
+// IM 未就绪时不挂载子路由视图：子组件挂载即读 IM 本地投影（好友/群成员/会话），
+// 若先于 SDK 登录挂载会拿到空数据且当时没有重试机会（刷新直达页面时的竞态）。
+// 就绪后再渲染 RouterView，所有子视图天然避开该竞态。
+const imReady = computed(
+  () =>
+    (auth.stage === AuthStage.IMReady || auth.stage === AuthStage.Synced) &&
+    !auth.imError,
+);
+
 const showIMBanner = computed(
   () => Boolean(auth.imError) || auth.stage === AuthStage.BizAuthenticated,
 );
@@ -130,7 +139,22 @@ async function onLogout(): Promise<void> {
       </nav>
 
       <div class="min-h-0 min-w-0 flex-1">
-        <RouterView />
+        <RouterView v-if="imReady" />
+        <div
+          v-else
+          class="flex h-full flex-col items-center justify-center gap-3 rounded-lg bg-white ring-1 ring-slate-200"
+        >
+          <span class="text-sm text-slate-400">
+            {{ auth.imError ? `IM 未就绪：${auth.imError}` : 'IM 连接中…' }}
+          </span>
+          <button
+            v-if="auth.imError"
+            class="rounded border border-amber-300 bg-amber-50 px-3 py-1 text-xs text-amber-700 hover:bg-amber-100"
+            @click="onRetryIM"
+          >
+            重试连接
+          </button>
+        </div>
       </div>
     </div>
   </div>
