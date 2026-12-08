@@ -4,6 +4,7 @@ import { MsgStatus, type MsgData } from '@goim/web-sdk';
 
 import { resolveFileURL } from '@/services/file/media';
 import Avatar from '@/components/common/Avatar.vue';
+import MessageToolbar, { type ToolbarAction } from './MessageToolbar.vue';
 import { parseFileContent, parseImageContent } from '@/utils/messageContent';
 import { withinRevokeWindow } from '@/services/chat/revoke';
 import { formatBytes } from '@/utils/file';
@@ -74,6 +75,24 @@ const hasActions = computed(
   () =>
     !props.blocked && (canRevoke.value || canDelete.value || (!isRevoked.value && props.msg.status === MsgStatus.SendSuccess)),
 );
+
+// —— 可见操作集合与点击分发留在气泡内（业务逻辑），
+// 渲染、「更多」收纳与菜单开关交给 MessageToolbar ——
+const toolbarRef = ref<InstanceType<typeof MessageToolbar>>();
+
+const visibleActions = computed<ToolbarAction[]>(() =>
+  [
+    { key: 'quote', label: '引用', show: !props.blocked && !isRevoked.value && props.msg.status === MsgStatus.SendSuccess },
+    { key: 'revoke', label: '撤回', show: canRevoke.value },
+    { key: 'delete', label: '删除', danger: true, show: canDelete.value },
+  ].filter((action) => action.show),
+);
+
+function runAction(key: string): void {
+  if (key === 'quote') emit('quote', props.msg);
+  else if (key === 'revoke') emit('revoke', props.msg);
+  else if (key === 'delete') emit('delete', props.msg);
+}
 
 // 引用消息（contentType=114）：被引用消息的预览信息
 const isQuote = computed(() => isQuoteMessage(props.msg));
@@ -200,7 +219,7 @@ const imageStyle = computed(() => {
     </span>
   </div>
 
-  <!-- 系统提示：好友/黑名单变更、群相关通知，居中灰字（参考微信） -->
+  <!-- 系统提示：好友/黑名单变更、群相关通知，居中灰字 -->
   <div v-else-if="isNoticeMsg" class="flex justify-center py-1">
     <span class="rounded bg-slate-200/80 px-2 py-0.5 text-center text-[11px] text-slate-500">
       {{ notice }}
@@ -233,123 +252,108 @@ const imageStyle = computed(() => {
       </button>
       <Avatar v-else size="sm" :src="avatar" :name="nickname" />
 
-      <!-- group 只包住气泡与状态行：鼠标移到气泡上才显示撤回/删除，不再响应整行空白；
+      <!-- group 只包住气泡与状态行：hover 气泡时在外侧弹出功能箱（参考钉钉）；
            宽度上限 = 列宽 70%，并在宽屏（md+）收紧到 32rem，超长文本按此换行 -->
       <div
-        class="group flex min-w-0 max-w-[70%] flex-col md:max-w-[32rem]"
+        class="group relative flex min-w-0 max-w-[70%] flex-col md:max-w-[32rem]"
         :class="mine ? 'items-end' : 'items-start'"
+        @mouseleave="toolbarRef?.close()"
       >
-
-      <!-- 图片消息 -->
-      <div
-        v-if="isPicture"
-        class="overflow-hidden rounded-xl"
-        :class="mine ? 'bg-blue-600 ring-1 ring-blue-500' : 'bg-slate-100 ring-1 ring-slate-200'"
-        @click="onBodyClick"
-      >
-        <div v-if="mediaLoading" class="h-32 w-32 bg-slate-100" />
-        <img
-          v-else-if="mediaUrl"
-          :src="mediaUrl"
-          :style="imageStyle"
-          class="block rounded-xl object-cover"
-          @error="onImageError"
+        <!-- 悬浮功能箱：渲染与「更多」菜单在 MessageToolbar；mine 在气泡左侧、否则右侧 -->
+        <MessageToolbar
+          v-if="hasActions"
+          ref="toolbarRef"
+          :actions="visibleActions"
+          :placement="mine ? 'left' : 'right'"
+          @action="runAction"
         />
-        <div v-else class="h-32 w-32 rounded-xl bg-slate-100 flex items-center justify-center text-xs text-slate-400">
-          图片加载失败
-        </div>
-      </div>
 
-      <!-- 文件消息 -->
-      <div
-        v-else-if="isFile"
-        class="rounded-xl px-3 py-2 text-sm"
-        :class="mine ? 'bg-blue-600 text-white' : 'bg-white text-slate-800 ring-1 ring-slate-200'"
-        @click="onBodyClick"
-      >
-        <div class="flex items-center gap-2">
-          <!-- 文件图标（按 mime 简化） -->
-          <div
-            class="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-xs font-bold"
-            :class="mine ? 'bg-blue-500' : 'bg-slate-100'"
-          >
-            {{ (fileContent?.fileName ?? '?').split('.').pop()?.slice(0, 3).toUpperCase() }}
+        <!-- 图片消息 -->
+        <div
+          v-if="isPicture"
+          class="overflow-hidden rounded-xl"
+          :class="mine ? 'bg-blue-600 ring-1 ring-blue-500' : 'bg-slate-100 ring-1 ring-slate-200'"
+          @click="onBodyClick"
+        >
+          <div v-if="mediaLoading" class="h-32 w-32 bg-slate-100" />
+          <img
+            v-else-if="mediaUrl"
+            :src="mediaUrl"
+            :style="imageStyle"
+            class="block rounded-xl object-cover"
+            @error="onImageError"
+          />
+          <div v-else class="h-32 w-32 rounded-xl bg-slate-100 flex items-center justify-center text-xs text-slate-400">
+            图片加载失败
           </div>
-          <div class="min-w-0 flex-1">
-            <div class="truncate">{{ fileContent?.fileName ?? '[文件]' }}</div>
-            <div class="text-[11px]" :class="mine ? 'text-blue-100' : 'text-slate-400'">
-              {{ fileContent?.fileSize ? formatBytes(fileContent.fileSize) : '' }}
+        </div>
+
+        <!-- 文件消息 -->
+        <div
+          v-else-if="isFile"
+          class="rounded-xl px-3 py-2 text-sm"
+          :class="mine ? 'bg-blue-600 text-white' : 'bg-white text-slate-800 ring-1 ring-slate-200'"
+          @click="onBodyClick"
+        >
+          <div class="flex items-center gap-2">
+            <!-- 文件图标（按 mime 简化） -->
+            <div
+              class="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-xs font-bold"
+              :class="mine ? 'bg-blue-500' : 'bg-slate-100'"
+            >
+              {{ (fileContent?.fileName ?? '?').split('.').pop()?.slice(0, 3).toUpperCase() }}
+            </div>
+            <div class="min-w-0 flex-1">
+              <div class="truncate">{{ fileContent?.fileName ?? '[文件]' }}</div>
+              <div class="text-[11px]" :class="mine ? 'text-blue-100' : 'text-slate-400'">
+                {{ fileContent?.fileSize ? formatBytes(fileContent.fileSize) : '' }}
+              </div>
+            </div>
+            <!-- 下载按钮：始终可见，三态（加载中 / 下载 / 重试），点击时现换 URL + fetch→Blob 强制下载 -->
+            <button
+              type="button"
+              class="shrink-0 rounded px-2 py-0.5 text-xs disabled:opacity-50"
+              :class="mine ? 'bg-blue-500 hover:bg-blue-400' : 'bg-slate-100 hover:bg-slate-200'"
+              :disabled="mediaLoading"
+              @click.stop="asyncDownload"
+            >
+              <span v-if="mediaLoading">加载中…</span>
+              <span v-else-if="mediaError">重试</span>
+              <span v-else>下载</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 文本 / 引用 / 占位消息：overflow-wrap:anywhere 才能压缩 min-content，
+            否则超长无空格串（如粘贴的 JSON）会把气泡顶出 max-width 限制 -->
+        <div
+          v-else
+          class="rounded-xl px-3 py-2 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]"
+          :class="
+            mine ? 'bg-blue-600 text-white' : 'bg-white text-slate-800 ring-1 ring-slate-200'
+          "
+          @click="onBodyClick"
+        >
+          <!-- 引用消息预览：左侧竖条 + 发送者 + 摘要文本 -->
+          <div
+            v-if="isQuote && quoted"
+            class="mb-1.5 rounded-md px-2 py-1 text-[12px] leading-tight"
+            :class="mine ? 'bg-blue-500/40 text-blue-50' : 'bg-slate-100 text-slate-600'"
+          >
+            <div class="mb-0.5 truncate font-medium">
+              {{ quoteSender }}
+            </div>
+            <div class="truncate text-[11px] opacity-80">
+              {{ quotedRevoked || quoted.revoked ? '[已撤回]' : quoted.text || '[空消息]' }}
             </div>
           </div>
-          <!-- 下载按钮：始终可见，三态（加载中 / 下载 / 重试），点击时现换 URL + fetch→Blob 强制下载 -->
-          <button
-            type="button"
-            class="shrink-0 rounded px-2 py-0.5 text-xs disabled:opacity-50"
-            :class="mine ? 'bg-blue-500 hover:bg-blue-400' : 'bg-slate-100 hover:bg-slate-200'"
-            :disabled="mediaLoading"
-            @click.stop="asyncDownload"
-          >
-            <span v-if="mediaLoading">加载中…</span>
-            <span v-else-if="mediaError">重试</span>
-            <span v-else>下载</span>
-          </button>
+          {{ plainText }}
         </div>
-      </div>
 
-      <!-- 文本 / 引用 / 占位消息：overflow-wrap:anywhere 才能压缩 min-content，
-           否则超长无空格串（如粘贴的 JSON）会把气泡顶出 max-width 限制 -->
-      <div
-        v-else
-        class="rounded-xl px-3 py-2 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]"
-        :class="
-          mine ? 'bg-blue-600 text-white' : 'bg-white text-slate-800 ring-1 ring-slate-200'
-        "
-        @click="onBodyClick"
-      >
-        <!-- 引用消息预览：左侧竖条 + 发送者 + 摘要文本 -->
-        <div
-          v-if="isQuote && quoted"
-          class="mb-1.5 rounded-md px-2 py-1 text-[12px] leading-tight"
-          :class="mine ? 'bg-blue-500/40 text-blue-50' : 'bg-slate-100 text-slate-600'"
-        >
-          <div class="mb-0.5 truncate font-medium">
-            {{ quoteSender }}
-          </div>
-          <div class="truncate text-[11px] opacity-80">
-            {{ quotedRevoked || quoted.revoked ? '[已撤回]' : quoted.text || '[空消息]' }}
-          </div>
+        <!-- 状态行：仅发送状态提示；引用 / 撤回 / 删除已移至悬浮功能箱 -->
+        <div v-if="statusText" class="mt-0.5 flex items-center gap-2 px-1">
+          <span class="text-[11px] text-slate-400">{{ statusText }}</span>
         </div>
-        {{ plainText }}
-      </div>
-
-      <!-- 状态行：发送状态 + 悬停显示的操作（引用 / 撤回 / 删除） -->
-      <div v-if="statusText || hasActions" class="mt-0.5 flex items-center gap-2 px-1">
-        <span v-if="statusText" class="text-[11px] text-slate-400">{{ statusText }}</span>
-        <button
-          v-if="!props.blocked && !isRevoked && props.msg.status === MsgStatus.SendSuccess"
-          type="button"
-          class="hidden text-[11px] text-slate-400 hover:text-blue-500 group-hover:inline"
-          @click.stop="emit('quote', msg)"
-        >
-          引用
-        </button>
-        <button
-          v-if="canRevoke"
-          type="button"
-          class="hidden text-[11px] text-slate-400 hover:text-red-500 group-hover:inline"
-          @click.stop="emit('revoke', msg)"
-        >
-          撤回
-        </button>
-        <button
-          v-if="canDelete"
-          type="button"
-          class="hidden text-[11px] text-slate-400 hover:text-red-500 group-hover:inline"
-          @click.stop="emit('delete', msg)"
-        >
-          删除
-        </button>
-      </div>
       </div>
     </div>
   </div>
