@@ -29,6 +29,19 @@ const router = useRouter();
 
 const container = ref<HTMLDivElement>();
 const error = ref('');
+// 错误横幅自动消失定时器：所有失败提示都走 showError(msg, 3000)，到时自动清除
+// 切会话或再次操作时 showError 内部会重置定时器，保证新错误覆盖旧错误
+let errorTimer: ReturnType<typeof setTimeout> | null = null;
+
+function showError(msg: string, ms = 3000): void {
+  if (errorTimer) clearTimeout(errorTimer);
+  error.value = msg;
+  if (!msg) return;
+  errorTimer = setTimeout(() => {
+    error.value = '';
+    errorTimer = null;
+  }, ms);
+}
 
 // 上滑加载历史时维持锚点：prepend 历史消息后用户看到的那条不能跳
 const isPrependingHistory = ref(false);
@@ -108,31 +121,31 @@ function avatarOf(msg: MsgData): string {
 
 async function onRetry(msg: MsgData): Promise<void> {
   if (props.blocked) return;
-  error.value = '';
+  showError('');
   try {
     await retryMessage(msg);
   } catch (err) {
-    error.value = errorMessage(err);
+    showError(errorMessage(err));
   }
 }
 
 async function onRevoke(msg: MsgData): Promise<void> {
   if (props.blocked) return;
-  error.value = '';
+  showError('');
   try {
     await revokeChatMessage(msg);
   } catch (err) {
-    error.value = errorMessage(err);
+    showError(errorMessage(err));
   }
 }
 
 async function onDelete(msg: MsgData): Promise<void> {
   if (props.blocked) return;
-  error.value = '';
+  showError('');
   try {
     await deleteChatMessage(msg);
   } catch (err) {
-    error.value = errorMessage(err);
+    showError(errorMessage(err));
   }
 }
 
@@ -140,6 +153,12 @@ async function onDelete(msg: MsgData): Promise<void> {
 function openProfile(userID: string): void {
   if (!userID) return;
   void router.push({ name: 'user-profile', params: { userId: userID } });
+}
+
+// 点气泡功能箱的「引用」按钮 → 存入当前会话的引用态
+function onQuote(msg: MsgData): void {
+  const id = chat.activeConversationID;
+  if (id) chat.setReplyingQuote(id, msg);
 }
 
 // 上滑到顶部附近触发历史加载；prepend 历史后维持滚动锚点
@@ -170,7 +189,7 @@ watch(
   ],
   ([id, len, tick], [prevId, prevLen, prevTick]) => {
     if (id !== prevId) {
-      error.value = '';
+      showError('');
       initialScrollDone.value = false;
       isPrependingHistory.value = false;
       forceBottom();
@@ -203,6 +222,10 @@ onBeforeUnmount(() => {
   if (bottomForceRafId !== null) {
     cancelAnimationFrame(bottomForceRafId);
     bottomForceRafId = null;
+  }
+  if (errorTimer) {
+    clearTimeout(errorTimer);
+    errorTimer = null;
   }
 });
 
@@ -313,7 +336,7 @@ const typingLabel = computed(() => {
         @revoke="onRevoke"
         @delete="onDelete"
         @profile="openProfile"
-        @quote="chat.setReplyingQuote"
+        @quote="onQuote"
       />
     </div>
 

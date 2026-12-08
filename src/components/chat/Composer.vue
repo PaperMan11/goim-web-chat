@@ -13,6 +13,7 @@ import { MAX_TEXT_MESSAGE_LENGTH, messageText } from '@/utils/message';
 import { ATTACHMENT_ACCEPT } from '@/utils/file';
 import { EMOJI_GROUPS, loadRecentEmojis, saveRecentEmoji } from '@/utils/emoji';
 import AtMemberPicker, { type AtMemberItem } from './AtMemberPicker.vue';
+import QuotePreview from './QuotePreview.vue';
 
 const auth = useAuthStore();
 const chat = useChatStore();
@@ -108,8 +109,8 @@ const progressPercent = computed(() => {
   return Math.round((uploadProgress.value.bytes / uploadProgress.value.total) * 100);
 });
 
-// 引用预览：显示被引用消息的发送者昵称 + 摘要
-const quote = computed(() => chat.replyingQuote);const quoteSenderName = computed(() => {
+// 引用预览：显示被引用消息的发送者昵称 + 摘要；按会话隔离——每个会话各自记住引用
+const quote = computed(() => chat.activeReplyingQuote);const quoteSenderName = computed(() => {
   const msg = quote.value;
   if (!msg) return '';
   if (msg.senderNickname) return msg.senderNickname;
@@ -123,7 +124,7 @@ const quoteDigest = computed(() => {
 });
 
 function clearQuote(): void {
-  chat.setReplyingQuote(null);
+  if (chat.activeConversationID) chat.setReplyingQuote(chat.activeConversationID, null);
 }
 
 // —— @ 功能（仅群聊）：输入 @ 弹出成员浮层，插入 @昵称 时记录 userID；
@@ -265,11 +266,11 @@ async function submit(): Promise<void> {
   chat.setDraft('');
   showPlus.value = false;
   showEmoji.value = false;
-  const quoted = chat.replyingQuote;
+  const quoted = chat.activeReplyingQuote;
   try {
     if (quoted) {
       await sendQuoteMessage(conv, content, quoted);
-      chat.setReplyingQuote(null);
+      if (chat.activeConversationID) chat.setReplyingQuote(chat.activeConversationID, null);
     } else if (atUsers.length) {
       await sendAtTextMessage(conv, content, atUsers);
     } else {
@@ -616,23 +617,14 @@ onBeforeUnmount(() => {
           :active-index="atActiveIndex"
           @select="selectAtMember"
         />
-        <!-- 引用回复预览 chip -->
-        <div
+        <QuotePreview
           v-if="quote"
-          class="mb-1 flex items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-xs text-slate-600"
-        >
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0 text-blue-500"><path d="M3 21c3 0 7-1 7-8V5c0-1.25-.756-2.017-2-2H4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2 1 0 1 0 1 1v1c0 1-1 2-2 2s-1 .008-1 1.031V21z"/><path d="M15 21c3 0 7-1 7-8V5c0-1.25-.757-2.017-2-2h-4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2h.75c0 2.25.25 4-2.75 4v3z"/></svg>
-          <span class="shrink-0 font-medium text-slate-700">{{ quoteSenderName }}</span>
-          <span class="min-w-0 flex-1 truncate opacity-80">{{ quoteDigest }}</span>
-          <button
-            type="button"
-            class="shrink-0 rounded px-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700"
-            title="取消引用"
-            @click="clearQuote"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-          </button>
-        </div>
+          variant="chip"
+          closable
+          :sender-name="quoteSenderName"
+          :text="quoteDigest"
+          @close="clearQuote"
+        />
 
         <textarea
           ref="textareaRef"

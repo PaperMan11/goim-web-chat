@@ -5,6 +5,7 @@ import { ContentType, isAtAll, MsgStatus, parseAtTextContent, type MsgData } fro
 import { resolveFileURL } from '@/services/file/media';
 import Avatar from '@/components/common/Avatar.vue';
 import MessageToolbar, { type ToolbarAction } from './MessageToolbar.vue';
+import QuotePreview from './QuotePreview.vue';
 import { useProfilesStore } from '@/stores/profiles';
 import { parseFileContent, parseImageContent, atTextSegments } from '@/utils/messageContent';
 import { withinRevokeWindow } from '@/services/chat/revoke';
@@ -355,19 +356,14 @@ const imageStyle = computed(() => {
           :class="bubbleTextClass"
           @click="onBodyClick"
         >
-          <!-- 引用消息预览：左侧竖条 + 发送者 + 摘要文本 -->
-          <div
+          <QuotePreview
             v-if="isQuote && quoted"
-            class="mb-1.5 rounded-md px-2 py-1 text-[12px] leading-tight"
-            :class="mine ? 'bg-blue-500/40 text-blue-50' : 'bg-slate-100 text-slate-600'"
-          >
-            <div class="mb-0.5 truncate font-medium">
-              {{ quoteSender }}
-            </div>
-            <div class="truncate text-[11px] opacity-80">
-              {{ quotedRevoked || quoted.revoked ? '[已撤回]' : quoted.text || '[空消息]' }}
-            </div>
-          </div>
+            variant="bubble"
+            :mine="mine"
+            :sender-name="quoteSender"
+            :text="quoted.text"
+            :revoked="quotedRevoked || quoted.revoked"
+          />
           <!-- @消息：@提及 分段高亮（v-for 节点间无模板空白，不破坏 pre-wrap） -->
           <template v-if="isAtText && atSegments.length">
             <span

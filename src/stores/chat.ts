@@ -57,8 +57,10 @@ export const useChatStore = defineStore('chat', () => {
   // 上滑加载历史的状态：per-conversation，防重复触发，且记录到底标记
   const historyLoading = ref<Record<string, boolean>>({});
   const noMoreHistory = ref<Record<string, boolean>>({});
-  // 输入框引用回复状态：Composer 发送引用消息时读取；切换会话 / 发送成功后清空
-  const replyingQuote = ref<MsgData | null>(null);
+  // 输入框引用回复状态：按会话隔离存储——切会话时各自保留（不会丢引用，
+  // 也不会因为跨会话看不到原消息导致预览降级）。
+  // 写入口：setReplyingQuoteFor / clearReplyingQuoteFor；读入口：activeReplyingQuote（当前会话）。
+  const replyingQuoteByConversation = ref<Record<string, MsgData | null>>({});
   // 正在输入状态：conversationID → userID → 过期时间戳（毫秒）。仅单聊有值。
   // 协议（113 Typing）没有"停止输入"信号，靠 6s 超时自动清除；
   // 收到该用户真实消息时由 loginFlow 调 clearTyping 立即清除。
@@ -345,7 +347,8 @@ export const useChatStore = defineStore('chat', () => {
 
   async function openConversation(conversationID: string): Promise<void> {
     activeConversationID.value = conversationID;
-    replyingQuote.value = null;
+    // replyingQuoteByConversation 是按会话隔离存储的，openConversation 不主动清除
+    // 当前会话的引用——用户在会话 A 选好引用后切到会话 B 再切回 A，引用仍在。
     // 仅"已缓存且非空"才直接复用：空数组（例如曾整体删除）也要重新加载，
     // 否则会永久卡在空列表。SDK 未就绪时读到空也不会写入缓存，下次调用会重试。
     if ((messagesByConversation.value[conversationID]?.length ?? 0) > 0) return;
@@ -359,9 +362,18 @@ export const useChatStore = defineStore('chat', () => {
     delete historyLoading.value[conversationID];
   }
 
-  function setReplyingQuote(msg: MsgData | null): void {
-    replyingQuote.value = msg;
+  function setReplyingQuote(conversationID: string, msg: MsgData | null): void {
+    if (msg) {
+      replyingQuoteByConversation.value[conversationID] = msg;
+    } else {
+      delete replyingQuoteByConversation.value[conversationID];
+    }
   }
+
+  const activeReplyingQuote = computed<MsgData | null>(() => {
+    const id = activeConversationID.value;
+    return id ? replyingQuoteByConversation.value[id] ?? null : null;
+  });
 
   // 重读当前会话的本地最新窗口并按 clientMsgID 合并进内存：
   // 用于登录就绪 / 同步完成 / 断线重连（离线消息已由 SDK 落本地，但同步过程
@@ -474,6 +486,7 @@ export const useChatStore = defineStore('chat', () => {
     for (const timer of typingTimers.values()) clearTimeout(timer);
     typingTimers.clear();
     typingByConversation.value = {};
+    replyingQuoteByConversation.value = {};
   }
 
   // 浏览器 tab 可见性监听：hidden 期间新消息正常计未读（loginFlow 判断），
@@ -519,8 +532,9 @@ export const useChatStore = defineStore('chat', () => {
     requestScrollToLatest,
     markActiveRead,
     setDraft,
-    replyingQuote,
+    replyingQuoteByConversation,
     setReplyingQuote,
+    activeReplyingQuote,
     reset,
   };
 });
