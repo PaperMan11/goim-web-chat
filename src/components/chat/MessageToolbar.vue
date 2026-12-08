@@ -45,10 +45,11 @@ defineExpose({ close });
 </script>
 
 <template>
-  <!-- 外层 wrapper：透明桥接层，贴住气泡边缘，其 padding 覆盖气泡与工具条之间的
-       视觉间隙——鼠标从气泡滑向工具条时 hover 不断桥；显隐由父级 .group-hover 控制 -->
+  <!-- 外层 wrapper：透明桥接层，底边与气泡底边对齐（bottom-0），padding 覆盖
+       气泡与工具条之间的视觉间隙，鼠标从气泡滑向工具条时 hover 不断桥；
+       显隐由父级 .group-hover 控制 -->
   <div
-    class="pointer-events-none absolute top-1/2 z-10 -translate-y-1/2 p-1.5 opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100"
+    class="pointer-events-none absolute bottom-0 z-10 p-1.5 opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100"
     :class="placement === 'left' ? 'right-full' : 'left-full'"
   >
     <div class="flex items-center rounded-lg bg-white p-0.5 shadow-md ring-1 ring-slate-200">
@@ -56,14 +57,14 @@ defineExpose({ close });
         v-for="action in toolbarActions"
         :key="action.key"
         type="button"
-        class="rounded-md p-1.5 text-slate-500 hover:bg-slate-100"
+        class="rounded-md p-1 text-slate-500 hover:bg-slate-100"
         :class="action.danger ? 'hover:bg-red-50 hover:text-red-500' : 'hover:text-blue-600'"
         :title="action.label"
         @click.stop="runAction(action.key)"
       >
         <svg
           v-if="action.key === 'quote'"
-          class="h-4 w-4"
+          class="h-3 w-3"
           viewBox="0 0 24 24"
           fill="none"
           stroke="currentColor"
@@ -76,7 +77,7 @@ defineExpose({ close });
         </svg>
         <svg
           v-else-if="action.key === 'revoke'"
-          class="h-4 w-4"
+          class="h-3 w-3"
           viewBox="0 0 24 24"
           fill="none"
           stroke="currentColor"
@@ -89,7 +90,7 @@ defineExpose({ close });
         </svg>
         <svg
           v-else-if="action.key === 'delete'"
-          class="h-4 w-4"
+          class="h-3 w-3"
           viewBox="0 0 24 24"
           fill="none"
           stroke="currentColor"
@@ -108,11 +109,11 @@ defineExpose({ close });
       <div v-if="overflowActions.length" class="relative">
         <button
           type="button"
-          class="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-blue-600"
+          class="rounded-md p-1 text-slate-500 hover:bg-slate-100 hover:text-blue-600"
           title="更多"
           @click.stop="moreOpen = !moreOpen"
         >
-          <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor">
+          <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="currentColor">
             <circle cx="5" cy="12" r="1.6" />
             <circle cx="12" cy="12" r="1.6" />
             <circle cx="19" cy="12" r="1.6" />
