@@ -5,6 +5,7 @@ import { createRouter, createWebHistory } from 'vue-router';
 import { loadSession } from '@/api/client';
 import ChatLayout from '@/layouts/ChatLayout.vue';
 import ChatView from '@/views/chat/ChatView.vue';
+import GroupFilesView from '@/views/chat/GroupFilesView.vue';
 import GroupInfoView from '@/views/chat/GroupInfoView.vue';
 import BlacklistView from '@/views/contacts/BlacklistView.vue';
 import ContactsView from '@/views/contacts/ContactsView.vue';
@@ -30,6 +31,7 @@ const router = createRouter({
         { path: 'chat', name: 'chat', component: ChatView },
         { path: 'chat/:conversationID', name: 'chat-conversation', component: ChatView },
         { path: 'groups/:groupId', name: 'group-info', component: GroupInfoView },
+        { path: 'groups/:groupId/files', name: 'group-files', component: GroupFilesView },
         { path: 'contacts', name: 'contacts', component: ContactsView },
         { path: 'contacts/search', name: 'friend-search', component: FriendSearchView },
         { path: 'contacts/applies', name: 'friend-applies', component: FriendAppliesView },

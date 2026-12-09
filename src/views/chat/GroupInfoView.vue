@@ -343,6 +343,12 @@ function openProfile(userId: string): void {
   void router.push({ name: 'user-profile', params: { userId } });
 }
 
+// 群文件页：群成员可浏览 / 上传 / 下载，删除权限由后端校验
+function openGroupFiles(): void {
+  if (!groupID.value) return;
+  void router.push({ name: 'group-files', params: { groupId: groupID.value } });
+}
+
 onMounted(async () => {
   if (!groupID.value) return;
   // 成员身份以会话 Conversation.groupStatus 为准，直接打开群信息页时
@@ -546,6 +552,18 @@ onBeforeUnmount(() => {
             {{ groups.detail?.notification || '暂无' }}
           </span>
         </div>
+      </section>
+
+      <!-- 群文件入口（群成员可见） -->
+      <section v-if="isMember" class="mb-5">
+        <button
+          type="button"
+          class="flex w-full items-center justify-between rounded-lg bg-slate-50 px-3 py-2.5 text-sm text-slate-700 hover:bg-slate-100"
+          @click="openGroupFiles"
+        >
+          <span>群文件</span>
+          <span class="text-xs text-slate-400">查看 / 上传 ›</span>
+        </button>
       </section>
 
       <!-- 入群申请（群主 / 管理员） -->

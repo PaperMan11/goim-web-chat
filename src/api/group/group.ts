@@ -243,3 +243,158 @@ export function cancelMuteGroupMember(groupID: string, userID: string): Promise<
     { method: 'DELETE' },
   );
 }
+
+// ---- 群文件 ----
+
+// 上传者简介：列表 / 详情随文件一起返回，避免前端再查资料
+export interface GroupFileUploaderBrief {
+  userId: string;
+  nickname: string;
+  faceURL?: string;
+}
+
+// status: 0 待上传 / 1 可用 / 2 已删除
+export interface GroupFileView {
+  groupFileId: string;
+  fileId: string;
+  fileName: string;
+  size: number;
+  mime: string;
+  status: number;
+  uploaderId: string;
+  uploader?: GroupFileUploaderBrief;
+  createdAt: string;
+  // 仅 GetFile 返回下载预签名地址
+  downloadUrl?: string;
+  urlExpireAt?: string;
+}
+
+export interface GroupFileListView {
+  page: number;
+  pageSize: number;
+  total: number;
+  items: GroupFileView[];
+}
+
+export interface GroupFileMultipartPart {
+  partNumber: number;
+  url: string;
+  expiresAt: number;
+}
+
+// 与 types.MultipartPresignResp 对齐：客户端逐片 PUT 到 parts[].url
+export interface GroupFileMultipartPresignResp {
+  fileId: string;
+  objectKey: string;
+  uploadId: string;
+  partSize: number;
+  partCount: number;
+  parts: GroupFileMultipartPart[];
+  expiresAt: number;
+}
+
+export interface GroupFileMultipartCompletedPart {
+  partNumber: number;
+  etag: string;
+}
+
+export interface GroupFileMultipartPresignRequest {
+  fileName: string;
+  mime: string;
+  size: number;
+  sha256?: string;
+}
+
+export interface GroupFilePresignRequest {
+  fileName: string;
+  mime: string;
+  size: number;
+  sha256?: string;
+}
+
+// 单文件直传签名：≤8MB 走这里（>8MB 后端返回 ErrUseMultipart）
+export interface GroupFilePresignResp {
+  fileId: string;
+  uploadUrl: string;
+  method: string;
+  headers: Record<string, string>;
+  expiresAt: string;
+}
+
+// GET /groups/{id}/files：分页 + 文件名关键字
+export function listGroupFiles(
+  groupID: string,
+  page = 1,
+  pageSize = 20,
+  keyword?: string,
+): Promise<GroupFileListView> {
+  const params: Record<string, unknown> = { page, pageSize };
+  if (keyword) params.keyword = keyword;
+  return request<GroupFileListView>(`${BASE}/${groupID}/files`, { method: 'GET', params });
+}
+
+// GET /groups/{id}/files/{fileId}：详情（含 15 分钟下载地址）
+export function getGroupFile(groupID: string, fileID: string): Promise<GroupFileView> {
+  return request<GroupFileView>(`${BASE}/${groupID}/files/${encodeURIComponent(fileID)}`, {
+    method: 'GET',
+  });
+}
+
+// DELETE /groups/{id}/files/{fileId}：上传者本人 / 群主 / 管理员可删
+export function deleteGroupFile(groupID: string, fileID: string): Promise<void> {
+  return request<void>(`${BASE}/${groupID}/files/${encodeURIComponent(fileID)}`, {
+    method: 'DELETE',
+  });
+}
+
+// POST /groups/{id}/files/presign：单文件直传签名（≤8MB）
+export function presignGroupFile(
+  groupID: string,
+  req: GroupFilePresignRequest,
+): Promise<GroupFilePresignResp> {
+  return request<GroupFilePresignResp>(`${BASE}/${groupID}/files/presign`, {
+    method: 'POST',
+    data: req,
+  });
+}
+
+// POST /groups/{id}/files/complete：校验对象后落群文件索引
+export function completeGroupFile(
+  groupID: string,
+  req: { fileId: string; fileName: string },
+): Promise<GroupFileView> {
+  return request<GroupFileView>(`${BASE}/${groupID}/files/complete`, {
+    method: 'POST',
+    data: req,
+  });
+}
+
+// POST /groups/{id}/files/multipart/presign：分片上传签名（>8MB）
+export function presignGroupFileMultipart(
+  groupID: string,
+  req: GroupFileMultipartPresignRequest,
+): Promise<GroupFileMultipartPresignResp> {
+  return request<GroupFileMultipartPresignResp>(`${BASE}/${groupID}/files/multipart/presign`, {
+    method: 'POST',
+    data: req,
+  });
+}
+
+// POST /groups/{id}/files/multipart/complete：合并分片并落群文件索引
+export function completeGroupFileMultipart(
+  groupID: string,
+  req: { fileId: string; fileName: string; parts: GroupFileMultipartCompletedPart[] },
+): Promise<GroupFileView> {
+  return request<GroupFileView>(`${BASE}/${groupID}/files/multipart/complete`, {
+    method: 'POST',
+    data: req,
+  });
+}
+
+// POST /groups/{id}/files/multipart/abort：放弃上传（清理未完成分片）
+export function abortGroupFileMultipart(groupID: string, fileID: string): Promise<void> {
+  return request<void>(`${BASE}/${groupID}/files/multipart/abort`, {
+    method: 'POST',
+    data: { fileId: fileID },
+  });
+}
